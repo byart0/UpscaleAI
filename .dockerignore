@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+*.sqlite3
+*.log
+.env
+.venv/
+venv/
+.git/
+.gitignore
+node_modules/
+media/
+staticfiles/
