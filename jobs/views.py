@@ -5,7 +5,7 @@ from rest_framework.response import Response
 
 from .models import Job
 from .serializers import JobCreateSerializer, JobSerializer
-from .services import process_job as process_job_service
+from .tasks import process_job_task
 
 
 @api_view(["GET"])
@@ -23,6 +23,7 @@ def jobs_collection(request):
     serializer = JobCreateSerializer(data=request.data)
     if serializer.is_valid():
         job = serializer.save()
+        process_job_task.delay(job.id)
         response_serializer = JobSerializer(job)
         return Response(response_serializer.data, status=status.HTTP_201_CREATED)
 
@@ -53,22 +54,19 @@ def process_job(request, job_id):
             status=status.HTTP_400_BAD_REQUEST,
         )
 
-    try:
-        process_job_service(job.id)
-        job.refresh_from_db()
-        serializer = JobSerializer(job)
-        return Response(serializer.data, status=status.HTTP_200_OK)
+    if hasattr(Job.Status, "QUEUED"):
+        job.status = Job.Status.QUEUED
+        job.save(update_fields=["status", "updated_at"])
 
-    except FileNotFoundError as e:
-        job.refresh_from_db()
-        return Response(
-            {"error": str(e)},
-            status=status.HTTP_400_BAD_REQUEST,
-        )
+    process_job_task.delay(job.id)
 
-    except Exception as e:
-        job.refresh_from_db()
-        return Response(
-            {"error": str(e)},
-            status=status.HTTP_500_INTERNAL_SERVER_ERROR,
-        )
+    job.refresh_from_db()
+    serializer = JobSerializer(job)
+
+    return Response(
+        {
+            "message": "Job queued successfully.",
+            "job": serializer.data,
+        },
+        status=status.HTTP_202_ACCEPTED,
+    )
