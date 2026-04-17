@@ -1,5 +1,4 @@
 from django.urls import path
-
 from .views import health_check, jobs_collection, job_detail, process_job
 
 urlpatterns = [
