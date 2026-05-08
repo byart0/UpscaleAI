@@ -55,7 +55,8 @@ class JobCreateSerializer(serializers.Serializer):
         with transaction.atomic():
             job = Job.objects.create(
                 ai_model=ai_model,
-                status=Job.Status.PENDING,
+                status=Job.Status.QUEUED,
+                queue_name="default",
                 input_filename=relative_path,
                 parameters_json=validated_data.get("parameters_json", {}),
             )

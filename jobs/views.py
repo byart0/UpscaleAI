@@ -1,4 +1,5 @@
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
 from rest_framework import status
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
@@ -41,32 +42,26 @@ def job_detail(request, job_id):
 
 
 @api_view(["POST"])
-def process_job(request, job_id):
+def cancel_job(request, job_id):
+    """Cancel a queued or processing job."""
     job = get_object_or_404(Job, id=job_id)
 
-    allowed_statuses = [Job.Status.PENDING]
-    if hasattr(Job.Status, "QUEUED"):
-        allowed_statuses.append(Job.Status.QUEUED)
-
-    if job.status not in allowed_statuses:
+    if job.status not in [Job.Status.QUEUED, Job.Status.PROCESSING]:
         return Response(
-            {"error": "Only pending or queued jobs can be processed."},
+            {"error": f"Cannot cancel job with status: {job.status}"},
             status=status.HTTP_400_BAD_REQUEST,
         )
 
-    if hasattr(Job.Status, "QUEUED"):
-        job.status = Job.Status.QUEUED
-        job.save(update_fields=["status", "updated_at"])
+    job.status = Job.Status.FAILED
+    job.error_message = "Job cancelled by user"
+    job.finished_at = timezone.now()
+    job.save(update_fields=["status", "error_message", "finished_at", "updated_at"])
 
-    process_job_task.delay(job.id)
-
-    job.refresh_from_db()
     serializer = JobSerializer(job)
-
     return Response(
         {
-            "message": "Job queued successfully.",
+            "message": "Job cancelled successfully.",
             "job": serializer.data,
         },
-        status=status.HTTP_202_ACCEPTED,
+        status=status.HTTP_200_OK,
     )

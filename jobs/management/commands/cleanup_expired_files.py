@@ -63,8 +63,8 @@ class Command(BaseCommand):
                     ]
                 )
 
-            if job.output_filename:
-                output_path = job.output_filename
+            if output_file and output_file.storage_path:
+                output_path = output_file.storage_path
 
                 if not os.path.isabs(output_path):
                     output_path = os.path.join(settings.MEDIA_ROOT, output_path)
@@ -77,7 +77,6 @@ class Command(BaseCommand):
                     output_deleted = True
                     deleted_outputs += 1
 
-            if output_file:
                 output_file.storage_path = None
                 output_file.stored_name = None
                 output_file.sha256_hash = None

@@ -26,3 +26,5 @@ Thumbs.db
 
 # DB dumps
 *.sql
+
+celerybeat-schedule

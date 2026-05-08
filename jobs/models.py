@@ -28,18 +28,21 @@ def default_expires_at():
 
 class Job(models.Model):
     class Status(models.TextChoices):
-        PENDING = "pending", "Pending"
         QUEUED = "queued", "Queued"
         PROCESSING = "processing", "Processing"
         COMPLETED = "completed", "Completed"
         FAILED = "failed", "Failed"
         EXPIRED = "expired", "Expired"
 
-    ai_model = models.ForeignKey(AIModel, on_delete=models.PROTECT, related_name="jobs")
+    ai_model = models.ForeignKey(
+        AIModel,
+        on_delete=models.PROTECT,
+        related_name="jobs",
+    )
     status = models.CharField(
         max_length=20,
         choices=Status.choices,
-        default=Status.PENDING,
+        default=Status.QUEUED,
     )
     input_filename = models.CharField(max_length=255, blank=True, null=True)
     output_filename = models.CharField(max_length=255, blank=True, null=True)
@@ -74,19 +77,12 @@ class JobFile(models.Model):
         related_name="files",
     )
     file_type = models.CharField(max_length=20, choices=FileType.choices)
-
-    # dosyanın kendisine işaret eden alanlar
     storage_path = models.TextField(blank=True, null=True)
     stored_name = models.CharField(max_length=255, blank=True, null=True)
-
-    # tutulması mantıklı metadata
     original_name = models.CharField(max_length=255, blank=True, null=True)
     mime_type = models.CharField(max_length=100, blank=True, null=True)
     size_bytes = models.BigIntegerField(blank=True, null=True)
-
-    # istemezsen cleanup sonrası bunu da temizle
     sha256_hash = models.CharField(max_length=64, blank=True, null=True)
-
     is_temporary = models.BooleanField(default=True)
     expires_at = models.DateTimeField(blank=True, null=True)
     created_at = models.DateTimeField(auto_now_add=True)

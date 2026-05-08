@@ -16,9 +16,22 @@ def process_job(job_id: int):
         job.status = Job.Status.PROCESSING
         job.started_at = timezone.now()
         job.error_message = None
-        job.save(update_fields=["status", "started_at", "error_message", "updated_at"])
+        job.save(
+            update_fields=[
+                "status",
+                "started_at",
+                "finished_at",
+                "error_message",
+                "updated_at",
+            ]
+        )
 
-        input_path = os.path.join(settings.MEDIA_ROOT, job.input_filename)
+        if not job.input_filename:
+            raise FileNotFoundError("Job input filename is empty.")
+
+        input_path = job.input_filename
+        if not os.path.isabs(input_path):
+            input_path = os.path.join(settings.MEDIA_ROOT, input_path)
 
         if not os.path.exists(input_path):
             raise FileNotFoundError(f"Input file not found: {job.input_filename}")
@@ -49,6 +62,8 @@ def process_job(job_id: int):
         else:
             mime_type = "application/octet-stream"
 
+        
+
         JobFile.objects.create(
             job=job,
             file_type=JobFile.FileType.OUTPUT,
@@ -77,6 +92,8 @@ def process_job(job_id: int):
                 "updated_at",
             ]
         )
+
+        return f"Job {job.id} processed successfully."
 
     except Exception as e:
         job.status = Job.Status.FAILED
