@@ -1,18 +1,187 @@
+"""
+Job processing service for handling image enhancement.
+"""
+
 import hashlib
+import io
+import logging
 import os
 import time
+import warnings
 
 from django.conf import settings
+from django.db import transaction
 from django.utils import timezone
+from PIL import Image, UnidentifiedImageError
 
-from .models import Job, JobFile
+from .gpu_client import get_gpu_client, GPUServiceError
+from .models import Job, JobFile, JobMetric
+from .validators import get_image_dimensions, calculate_sha256
+
+logger = logging.getLogger(__name__)
+
+ALLOWED_GPU_OUTPUT_FORMATS = {
+    "JPEG": {
+        "extension": ".jpg",
+        "mime_type": "image/jpeg",
+        "save_format": "JPEG",
+    },
+    "PNG": {
+        "extension": ".png",
+        "mime_type": "image/png",
+        "save_format": "PNG",
+    },
+}
+
+
+def get_positive_int_setting(name, default):
+    value = getattr(settings, name, default)
+    try:
+        value = int(value)
+    except (TypeError, ValueError) as exc:
+        raise GPUServiceError(f"{name} must be an integer; got {value!r}") from exc
+
+    if value < 1:
+        raise GPUServiceError(f"{name} must be greater than or equal to 1; got {value}")
+
+    return value
+
+
+def cancelled_message(job):
+    return f"Job {job.id} processing stopped because job was cancelled."
+
+
+def delete_output_path(job, output_path):
+    try:
+        if output_path and os.path.exists(output_path):
+            os.remove(output_path)
+            logger.info(f"Deleted output file for cancelled job {job.id}")
+    except Exception as e:
+        logger.warning(f"Failed to delete cancelled output for job {job.id}: {str(e)}")
+
+
+def stop_if_cancelled(job, output_path=None, output_file=None):
+    job.refresh_from_db()
+    if job.status != Job.Status.CANCELLED:
+        return None
+
+    logger.info(f"Job {job.id} was cancelled during processing")
+    delete_output_path(job, output_path)
+    if output_file is not None:
+        output_file.delete()
+    return cancelled_message(job)
+
+
+def mark_job_failed(job, error_message):
+    failed_at = timezone.now()
+    updated_count = Job.objects.filter(
+        id=job.id,
+        status__in=[Job.Status.QUEUED, Job.Status.PROCESSING],
+    ).update(
+        status=Job.Status.FAILED,
+        completed_at=failed_at,
+        error_message=error_message,
+        updated_at=failed_at,
+    )
+
+    job.refresh_from_db()
+    if not updated_count:
+        logger.info(
+            f"Job {job.id} failure was not recorded because status is {job.status}"
+        )
+    return updated_count
+
+
+def validate_and_clean_gpu_output(enhanced_bytes):
+    max_output_size = get_positive_int_setting('MAX_OUTPUT_IMAGE_SIZE', 50 * 1024 * 1024)
+    if len(enhanced_bytes) > max_output_size:
+        raise GPUServiceError(
+            f"GPU output too large: {len(enhanced_bytes)} bytes (max: {max_output_size})"
+        )
+
+    previous_max_image_pixels = Image.MAX_IMAGE_PIXELS
+    Image.MAX_IMAGE_PIXELS = get_positive_int_setting('MAX_IMAGE_PIXELS', 20000 * 20000)
+
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", Image.DecompressionBombWarning)
+            with Image.open(io.BytesIO(enhanced_bytes)) as test_image:
+                output_format = test_image.format
+                if output_format not in ALLOWED_GPU_OUTPUT_FORMATS:
+                    raise GPUServiceError(f"Unsupported GPU output format: {output_format or 'unknown'}")
+                test_image.verify()
+
+            with Image.open(io.BytesIO(enhanced_bytes)) as image:
+                output_format = image.format
+                if output_format not in ALLOWED_GPU_OUTPUT_FORMATS:
+                    raise GPUServiceError(f"Unsupported GPU output format: {output_format or 'unknown'}")
+
+                image.load()
+                clean_image = Image.new(image.mode, image.size)
+                clean_image.putdata(list(image.getdata()))
+
+                if output_format == "JPEG" and clean_image.mode not in ("RGB", "L"):
+                    clean_image = clean_image.convert("RGB")
+
+                output = io.BytesIO()
+                clean_image.save(
+                    output,
+                    format=ALLOWED_GPU_OUTPUT_FORMATS[output_format]["save_format"],
+                    optimize=True,
+                )
+                clean_bytes = output.getvalue()
+
+    except GPUServiceError:
+        raise
+    except Image.DecompressionBombError as exc:
+        raise GPUServiceError(f"Invalid GPU output (decompression bomb): {str(exc)}") from exc
+    except Image.DecompressionBombWarning as exc:
+        raise GPUServiceError(f"Invalid GPU output (decompression bomb): {str(exc)}") from exc
+    except UnidentifiedImageError as exc:
+        raise GPUServiceError(f"Invalid GPU output (not a valid image): {str(exc)}") from exc
+    except OSError as exc:
+        raise GPUServiceError(f"Invalid GPU output (corrupted image): {str(exc)}") from exc
+    finally:
+        Image.MAX_IMAGE_PIXELS = previous_max_image_pixels
+
+    if len(clean_bytes) > max_output_size:
+        raise GPUServiceError(
+            f"GPU output too large after metadata stripping: {len(clean_bytes)} bytes "
+            f"(max: {max_output_size})"
+        )
+
+    return clean_bytes, output_format
 
 
 def process_job(job_id: int):
+    """
+    Process a job: validate, send to GPU, save output, create metrics, clean up input.
+    
+    Args:
+        job_id: ID of the job to process
+        
+    Returns:
+        Success message
+        
+    Failures are recorded on the job and returned without re-raising so Celery
+    does not retry a terminal FAILED job.
+    """
     job = Job.objects.get(id=job_id)
-    started = time.time()
+    started_time = time.time()
 
     try:
+        # CRITICAL: Check job status is QUEUED (not cancelled by user)
+        job.refresh_from_db()
+        if job.status == Job.Status.CANCELLED:
+            logger.info(f"Job {job.id} was cancelled before processing started")
+            return f"Job {job.id} was cancelled before processing started."
+        if job.status != Job.Status.QUEUED:
+            logger.info(
+                f"Job {job.id} skipped because status is {job.status}, not {Job.Status.QUEUED}"
+            )
+            return f"Job {job.id} is not queued (current: {job.status})."
+
+        # Mark job as processing
         job.status = Job.Status.PROCESSING
         job.started_at = timezone.now()
         job.error_message = None
@@ -20,12 +189,12 @@ def process_job(job_id: int):
             update_fields=[
                 "status",
                 "started_at",
-                "finished_at",
                 "error_message",
                 "updated_at",
             ]
         )
 
+        # Validate input file exists
         if not job.input_filename:
             raise FileNotFoundError("Job input filename is empty.")
 
@@ -36,75 +205,166 @@ def process_job(job_id: int):
         if not os.path.exists(input_path):
             raise FileNotFoundError(f"Input file not found: {job.input_filename}")
 
+        # Calculate input metrics
+        input_file_size = os.path.getsize(input_path)
+        input_sha256 = calculate_sha256(input_path)
+        input_width, input_height = get_image_dimensions(input_path)
+
+        logger.info(
+            f"Processing job {job.id}: input {input_width}x{input_height}, "
+            f"{input_file_size} bytes"
+        )
+
+        # Send to GPU service
+        gpu_client = get_gpu_client()
+        enhanced_bytes = gpu_client.send_image_to_gpu(input_path)
+
+        # A user may cancel while the GPU request is in flight. Do not even
+        # validate or inspect output bytes once the job is cancelled.
+        cancelled_result = stop_if_cancelled(job)
+        if cancelled_result:
+            return cancelled_result
+
+        # Validate, constrain format, and strip metadata before saving.
+        enhanced_bytes, output_format = validate_and_clean_gpu_output(enhanced_bytes)
+
+        # Re-check after validation and before any output file is written.
+        cancelled_result = stop_if_cancelled(job)
+        if cancelled_result:
+            return cancelled_result
+
+        # Prepare output file
         base_name = os.path.basename(job.input_filename)
-        name, ext = os.path.splitext(base_name)
+        name, _ext = os.path.splitext(base_name)
+        ext = ALLOWED_GPU_OUTPUT_FORMATS[output_format]["extension"]
 
-        if not ext:
-            ext = ".png"
-
-        output_stored_name = f"{name}_output{ext}"
+        output_stored_name = f"{name}_enhanced{ext}"
         output_relative_path = f"outputs/{output_stored_name}"
         output_path = os.path.join(settings.MEDIA_ROOT, output_relative_path)
 
         os.makedirs(os.path.dirname(output_path), exist_ok=True)
 
-        sha256 = hashlib.sha256()
+        # Save enhanced output
+        with open(output_path, "wb") as f:
+            f.write(enhanced_bytes)
 
-        with open(input_path, "rb") as src, open(output_path, "wb") as dst:
-            for chunk in iter(lambda: src.read(8192), b""):
-                sha256.update(chunk)
-                dst.write(chunk)
+        # If cancellation landed while writing output, delete the file and stop
+        # before creating JobFile or JobMetric records.
+        cancelled_result = stop_if_cancelled(job, output_path=output_path)
+        if cancelled_result:
+            return cancelled_result
 
-        if ext.lower() == ".png":
-            mime_type = "image/png"
-        elif ext.lower() in [".jpg", ".jpeg"]:
-            mime_type = "image/jpeg"
-        else:
-            mime_type = "application/octet-stream"
+        # Calculate output metrics
+        output_file_size = len(enhanced_bytes)
+        output_sha256 = hashlib.sha256(enhanced_bytes).hexdigest()
+        output_width, output_height = get_image_dimensions(output_path)
 
-        
+        # A cancellation can also land while output metrics are being calculated.
+        cancelled_result = stop_if_cancelled(job, output_path=output_path)
+        if cancelled_result:
+            return cancelled_result
 
-        JobFile.objects.create(
-            job=job,
-            file_type=JobFile.FileType.OUTPUT,
-            storage_path=output_relative_path,
-            original_name=output_stored_name,
-            stored_name=output_stored_name,
-            mime_type=mime_type,
-            size_bytes=os.path.getsize(output_path),
-            sha256_hash=sha256.hexdigest(),
-            is_temporary=True,
-            expires_at=job.expires_at,
+        logger.info(
+            f"Job {job.id} processed: output {output_width}x{output_height}, "
+            f"{output_file_size} bytes"
         )
 
-        finished = time.time()
+        mime_type = ALLOWED_GPU_OUTPUT_FORMATS[output_format]["mime_type"]
 
-        job.output_filename = output_relative_path
-        job.status = Job.Status.COMPLETED
-        job.finished_at = timezone.now()
-        job.processing_time_ms = int((finished - started) * 1000)
-        job.save(
-            update_fields=[
-                "output_filename",
-                "status",
-                "finished_at",
-                "processing_time_ms",
-                "updated_at",
-            ]
-        )
+        # Calculate processing time
+        finished_time = time.time()
+        processing_time_ms = int((finished_time - started_time) * 1000)
 
+        # CRITICAL: Re-check job status before creating DB output records.
+        job.refresh_from_db()
+        if job.status == Job.Status.CANCELLED:
+            logger.info(f"Job {job.id} was cancelled during GPU processing")
+            delete_output_path(job, output_path)
+            return f"Job {job.id} processing completed but job was cancelled."
+
+        if job.status != Job.Status.PROCESSING:
+            logger.info(
+                f"Job {job.id} stopped before metrics because status changed to {job.status}"
+            )
+            delete_output_path(job, output_path)
+            return f"Job {job.id} is not processing (current: {job.status})."
+
+        # Atomically claim completion. If cancellation wins the race before this
+        # update, do not create JobFile or JobMetric records.
+        completed_at = timezone.now()
+        updated_at = timezone.now()
+        with transaction.atomic():
+            completed_count = Job.objects.filter(
+                id=job.id,
+                status=Job.Status.PROCESSING,
+            ).update(
+                output_filename=output_relative_path,
+                status=Job.Status.COMPLETED,
+                completed_at=completed_at,
+                processing_time_ms=processing_time_ms,
+                updated_at=updated_at,
+            )
+
+            if completed_count:
+                JobFile.objects.create(
+                    job=job,
+                    file_type=JobFile.FileType.OUTPUT,
+                    storage_path=output_relative_path,
+                    original_name=output_stored_name,
+                    stored_name=output_stored_name,
+                    mime_type=mime_type,
+                    size_bytes=output_file_size,
+                    sha256_hash=output_sha256,
+                    is_temporary=True,
+                    expires_at=job.expires_at,
+                )
+
+                JobMetric.objects.create(
+                    job=job,
+                    input_width=input_width,
+                    input_height=input_height,
+                    output_width=output_width,
+                    output_height=output_height,
+                    input_file_size=input_file_size,
+                    output_file_size=output_file_size,
+                    input_sha256=input_sha256,
+                    output_sha256=output_sha256,
+                    processing_time_ms=processing_time_ms,
+                    model_slug=job.ai_model.slug,
+                )
+
+        if not completed_count:
+            job.refresh_from_db()
+            logger.info(
+                f"Job {job.id} was not completed because status changed to {job.status}"
+            )
+            delete_output_path(job, output_path)
+            if job.status == Job.Status.CANCELLED:
+                return cancelled_message(job)
+            return f"Job {job.id} is not processing (current: {job.status})."
+
+        # Delete input file now that processing is complete
+        try:
+            if os.path.exists(input_path):
+                os.remove(input_path)
+                logger.info(f"Deleted input file for job {job.id}")
+        except Exception as e:
+            logger.warning(f"Failed to delete input file for job {job.id}: {str(e)}")
+
+        job.refresh_from_db()
+        logger.info(f"Job {job.id} completed successfully in {processing_time_ms}ms")
         return f"Job {job.id} processed successfully."
 
+    except GPUServiceError as e:
+        # GPU service specific error
+        error_message = f"GPU service error: {str(e)}"
+        mark_job_failed(job, error_message)
+        logger.error(f"Job {job.id} failed: {error_message}", exc_info=True)
+        return f"Job {job.id} failed."
+
     except Exception as e:
-        job.status = Job.Status.FAILED
-        job.finished_at = timezone.now()
-        job.error_message = str(e)
-        job.save(
-            update_fields=[
-                "status",
-                "finished_at",
-                "error_message",
-                "updated_at",
-            ]
-        )
-        raise
+        # General processing error
+        error_message = str(e)
+        mark_job_failed(job, error_message)
+        logger.error(f"Job {job.id} failed: {error_message}", exc_info=True)
+        return f"Job {job.id} failed."

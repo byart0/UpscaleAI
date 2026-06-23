@@ -1,3 +1,4 @@
+import logging
 import os
 
 from django.conf import settings
@@ -5,6 +6,8 @@ from django.core.management.base import BaseCommand
 from django.utils import timezone
 
 from jobs.models import Job, JobFile
+
+logger = logging.getLogger(__name__)
 
 
 class Command(BaseCommand):
@@ -51,11 +54,16 @@ class Command(BaseCommand):
                     input_deleted = True
                     deleted_inputs += 1
 
+                # Mark file as deleted
+                input_file.is_deleted = True
+                input_file.deleted_at = now
                 input_file.storage_path = None
                 input_file.stored_name = None
                 input_file.sha256_hash = None
                 input_file.save(
                     update_fields=[
+                        "is_deleted",
+                        "deleted_at",
                         "storage_path",
                         "stored_name",
                         "sha256_hash",
@@ -77,11 +85,16 @@ class Command(BaseCommand):
                     output_deleted = True
                     deleted_outputs += 1
 
+                # Mark file as deleted
+                output_file.is_deleted = True
+                output_file.deleted_at = now
                 output_file.storage_path = None
                 output_file.stored_name = None
                 output_file.sha256_hash = None
                 output_file.save(
                     update_fields=[
+                        "is_deleted",
+                        "deleted_at",
                         "storage_path",
                         "stored_name",
                         "sha256_hash",

@@ -46,6 +46,8 @@ services:
       DB_HOST: db
       DB_PORT: 5432
       REDIS_URL: redis://redis:6379/0
+      GPU_SERVICE_URL: ${GPU_SERVICE_URL:-http://gpu-service:9000}
+      GPU_SERVICE_TIMEOUT: ${GPU_SERVICE_TIMEOUT:-300}
       LOG_LEVEL: INFO
     depends_on:
       db:
@@ -68,6 +70,8 @@ services:
       DB_HOST: db
       DB_PORT: 5432
       REDIS_URL: redis://redis:6379/0
+      GPU_SERVICE_URL: ${GPU_SERVICE_URL:-http://gpu-service:9000}
+      GPU_SERVICE_TIMEOUT: ${GPU_SERVICE_TIMEOUT:-300}
       LOG_LEVEL: INFO
     depends_on:
       db:
@@ -90,6 +94,8 @@ services:
       DB_HOST: db
       DB_PORT: 5432
       REDIS_URL: redis://redis:6379/0
+      GPU_SERVICE_URL: ${GPU_SERVICE_URL:-http://gpu-service:9000}
+      GPU_SERVICE_TIMEOUT: ${GPU_SERVICE_TIMEOUT:-300}
       LOG_LEVEL: INFO
     depends_on:
       db:
@@ -112,6 +118,8 @@ services:
       DB_HOST: db
       DB_PORT: 5432
       REDIS_URL: redis://redis:6379/0
+      GPU_SERVICE_URL: ${GPU_SERVICE_URL:-http://gpu-service:9000}
+      GPU_SERVICE_TIMEOUT: ${GPU_SERVICE_TIMEOUT:-300}
       LOG_LEVEL: INFO
     depends_on:
       db:
@@ -133,6 +141,8 @@ services:
       DB_HOST: db
       DB_PORT: 5432
       REDIS_URL: redis://redis:6379/0
+      GPU_SERVICE_URL: ${GPU_SERVICE_URL:-http://gpu-service:9000}
+      GPU_SERVICE_TIMEOUT: ${GPU_SERVICE_TIMEOUT:-300}
       LOG_LEVEL: INFO
     depends_on:
       db:

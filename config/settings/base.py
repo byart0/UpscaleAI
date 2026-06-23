@@ -13,6 +13,8 @@ import environ
 from pathlib import Path
 import os
 
+from django.core.exceptions import ImproperlyConfigured
+
 CELERY_BROKER_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
 CELERY_RESULT_BACKEND = os.getenv("REDIS_URL", "redis://localhost:6379/0")
 CELERY_ACCEPT_CONTENT = ["json"]
@@ -25,6 +27,27 @@ BASE_DIR = Path(__file__).resolve().parent.parent.parent
 
 env = environ.Env()
 environ.Env.read_env(BASE_DIR / '.env')
+
+
+def int_env(name, default, *, min_value=None):
+    """Read an integer env var with a clear startup error when invalid."""
+    raw_value = os.getenv(name)
+    if raw_value in (None, ""):
+        return default
+
+    try:
+        value = int(raw_value)
+    except (TypeError, ValueError) as exc:
+        raise ImproperlyConfigured(
+            f"{name} must be an integer; got {raw_value!r}."
+        ) from exc
+
+    if min_value is not None and value < min_value:
+        raise ImproperlyConfigured(
+            f"{name} must be greater than or equal to {min_value}; got {value}."
+        )
+
+    return value
 
 # Quick-start development settings - unsuitable for production
 # See https://docs.djangoproject.com/en/5.2/howto/deployment/checklist/
@@ -59,7 +82,9 @@ INSTALLED_APPS = [
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
+    'corsheaders.middleware.CorsMiddleware',
     'django.middleware.common.CommonMiddleware',
+    'jobs.middleware.ApiJsonExceptionMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
@@ -142,11 +167,46 @@ STATIC_URL = 'static/'
 # https://docs.djangoproject.com/en/5.2/ref/settings/#default-auto-field
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
+
+# REST Framework Configuration
 REST_FRAMEWORK = {
     'DEFAULT_RENDERER_CLASSES': [
         'rest_framework.renderers.JSONRenderer',
     ],
+    'EXCEPTION_HANDLER': 'jobs.exception_handlers.api_exception_handler',
+    'DEFAULT_THROTTLE_RATES': {
+        # CRITICAL: Rate limit anonymous uploads to prevent DoS
+        'upload': os.getenv('RATE_LIMIT_UPLOADS', '10/hour'),
+    },
 }
+
+# CRITICAL: File upload size limits
+MAX_FILE_SIZE = int_env('MAX_FILE_SIZE', 5 * 1024 * 1024, min_value=1)
+DATA_UPLOAD_MAX_MEMORY_SIZE = int_env(
+    'DATA_UPLOAD_MAX_MEMORY_SIZE',
+    MAX_FILE_SIZE,
+    min_value=1,
+)
+FILE_UPLOAD_MAX_MEMORY_SIZE = int_env(
+    'FILE_UPLOAD_MAX_MEMORY_SIZE',
+    MAX_FILE_SIZE,
+    min_value=1,
+)
+DATA_UPLOAD_MAX_NUMBER_FIELDS = int_env(
+    'DATA_UPLOAD_MAX_NUMBER_FIELDS',
+    100,
+    min_value=1,
+)
+
+# CRITICAL: Image validation limits
+MAX_IMAGE_PIXELS = int_env('MAX_IMAGE_PIXELS', 20000 * 20000, min_value=1)
+MAX_RESOLUTION = int_env('MAX_RESOLUTION', 8192, min_value=1)
+
+# CRITICAL: GPU output size limit
+MAX_OUTPUT_IMAGE_SIZE = int_env('MAX_OUTPUT_IMAGE_SIZE', 50 * 1024 * 1024, min_value=1)
+
+# File retention / job expiration
+JOB_EXPIRATION_MINUTES = int_env('JOB_EXPIRATION_MINUTES', 10, min_value=1)
 
 MEDIA_URL = '/media/'
 MEDIA_ROOT = BASE_DIR / 'media'
@@ -159,10 +219,30 @@ CELERY_TASK_SERIALIZER = "json"
 CELERY_RESULT_SERIALIZER = "json"
 CELERY_TIMEZONE = "UTC"
 CELERY_TASK_TRACK_STARTED = True
-CELERY_TASK_TIME_LIMIT = 30 * 60  # 30 minutes
-CELERY_TASK_SOFT_TIME_LIMIT = 25 * 60  # 25 minutes
-CELERY_WORKER_PREFETCH_MULTIPLIER = 4
-CELERY_WORKER_MAX_TASKS_PER_CHILD = 1000
+CELERY_TASK_TIME_LIMIT = int_env('CELERY_TASK_TIME_LIMIT', 30 * 60, min_value=1)
+CELERY_TASK_SOFT_TIME_LIMIT = int_env('CELERY_TASK_SOFT_TIME_LIMIT', 25 * 60, min_value=1)
+CELERY_WORKER_PREFETCH_MULTIPLIER = int_env('CELERY_WORKER_PREFETCH_MULTIPLIER', 4, min_value=1)
+CELERY_WORKER_MAX_TASKS_PER_CHILD = int_env('CELERY_WORKER_MAX_TASKS_PER_CHILD', 1000, min_value=1)
+CELERY_BROKER_CONNECTION_TIMEOUT = int_env('CELERY_BROKER_CONNECTION_TIMEOUT', 2, min_value=1)
+CELERY_BROKER_TRANSPORT_OPTIONS = {
+    "socket_connect_timeout": CELERY_BROKER_CONNECTION_TIMEOUT,
+    "socket_timeout": CELERY_BROKER_CONNECTION_TIMEOUT,
+}
+
+# Shared cache for DRF throttling. LocMemCache is not safe for production
+# rate limits because every process/container keeps separate counters.
+REDIS_CACHE_URL = env(
+    'REDIS_CACHE_URL',
+    default=os.getenv("REDIS_URL", "redis://localhost:6379/2"),
+)
+CACHES = {
+    "default": {
+        "BACKEND": "django.core.cache.backends.redis.RedisCache",
+        "LOCATION": REDIS_CACHE_URL,
+        "KEY_PREFIX": env("CACHE_KEY_PREFIX", default="aghapp"),
+        "TIMEOUT": int_env("CACHE_DEFAULT_TIMEOUT", 300, min_value=1),
+    }
+}
 
 # Logging
 LOGGING = {
@@ -195,3 +275,40 @@ LOGGING = {
         },
     },
 }
+
+# GPU Service Configuration
+GPU_SERVICE_URL = env('GPU_SERVICE_URL', default='http://localhost:9000')
+GPU_SERVICE_TIMEOUT = int_env('GPU_SERVICE_TIMEOUT', 300, min_value=1)
+
+# CORS Configuration
+CORS_ALLOWED_ORIGINS = env.list(
+    'CORS_ALLOWED_ORIGINS',
+    default=[
+        'http://localhost:3000',
+        'http://127.0.0.1:3000',
+        'http://localhost:5173',
+        'http://127.0.0.1:5173',
+    ]
+)
+CORS_ALLOW_CREDENTIALS = True
+
+# CSRF Configuration
+CSRF_TRUSTED_ORIGINS = env.list(
+    'CSRF_TRUSTED_ORIGINS',
+    default=[
+        'http://localhost:3000',
+        'http://127.0.0.1:3000',
+        'http://localhost:5173',
+        'http://127.0.0.1:5173',
+    ]
+)
+
+# Security Headers (for production behind reverse proxy)
+if not DEBUG:
+    SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
+    SECURE_HSTS_SECONDS = 31536000
+    SECURE_HSTS_INCLUDE_SUBDOMAINS = True
+    SECURE_HSTS_PRELOAD = True
+

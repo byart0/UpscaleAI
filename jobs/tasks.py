@@ -8,13 +8,10 @@ from .services import process_job
 
 @shared_task(
     name="jobs.tasks.process_job_task",
-    bind=True,
     queue="processing",
-    max_retries=3,
-    default_retry_delay=60,
 )
-def process_job_task(self, job_id: int):
-    """Process a job with retries."""
+def process_job_task(job_id: int):
+    """Process a job once. Failures are persisted on the Job record."""
     try:
         job = Job.objects.get(id=job_id)
     except Job.DoesNotExist:
@@ -23,11 +20,7 @@ def process_job_task(self, job_id: int):
     if job.status != Job.Status.QUEUED:
         return f"Job {job_id} is not in a queued state (current: {job.status})."
 
-    try:
-        return process_job(job.id)
-    except Exception as exc:
-        # Retry with exponential backoff
-        raise self.retry(exc=exc, countdown=60 * (2 ** self.request.retries))
+    return process_job(job.id)
 
 
 @shared_task(
