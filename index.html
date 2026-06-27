@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="description" content="aquAI restores color, contrast, and clarity in underwater photographs with AI-powered enhancement.">
+    <title>aquAI | Underwater AI Restoration</title>
+    <link rel="stylesheet" href="./src/styles.css">
+  </head>
+  <body>
+    <div class="ocean-motion-background" aria-hidden="true">
+      <div class="ocean-wave ocean-wave-one"></div>
+      <div class="ocean-wave ocean-wave-two"></div>
+      <div class="ocean-caustics"></div>
+      <svg class="ocean-distortion" viewBox="0 0 1200 800" preserveAspectRatio="none" focusable="false">
+        <defs>
+          <filter id="ocean-distortion-filter" x="-20%" y="-20%" width="140%" height="140%">
+            <feTurbulence type="fractalNoise" baseFrequency="0.009 0.028" numOctaves="3" seed="9" result="noise">
+              <animate attributeName="baseFrequency" dur="31s" values="0.009 0.028;0.015 0.021;0.007 0.034;0.009 0.028" repeatCount="indefinite"></animate>
+              <animate attributeName="seed" dur="38s" values="9;17;5;9" repeatCount="indefinite"></animate>
+            </feTurbulence>
+            <feDisplacementMap in="SourceGraphic" in2="noise" scale="38" xChannelSelector="R" yChannelSelector="G"></feDisplacementMap>
+            <feGaussianBlur stdDeviation="8"></feGaussianBlur>
+          </filter>
+          <linearGradient id="ocean-distortion-gradient" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0" stop-color="#02070d"></stop>
+            <stop offset="0.34" stop-color="#0b245d"></stop>
+            <stop offset="0.62" stop-color="#07163a"></stop>
+            <stop offset="1" stop-color="#142f75"></stop>
+          </linearGradient>
+        </defs>
+        <rect class="ocean-distortion-rect" x="-80" y="-80" width="1360" height="960" fill="url(#ocean-distortion-gradient)" filter="url(#ocean-distortion-filter)"></rect>
+      </svg>
+    </div>
+    <a class="page-wordmark" href="#hero" aria-label="AquaAI home">AquaAI</a>
+    <header class="navbar" aria-label="Primary navigation">
+      <nav class="nav-links" aria-label="Main navigation">
+        <button type="button" data-scroll-target="process">How It Works</button>
+        <button type="button" data-scroll-target="upload">Enhance Image</button>
+        <button type="button" data-scroll-target="technology">Who we are</button>
+      </nav>
+      <button class="nav-cta" type="button">Contact us</button>
+    </header>
+
+    <main>
+      <section class="section-screen hero-section" id="hero" aria-labelledby="hero-title">
+        <div class="section-inner hero-grid">
+          <div class="hero-copy">
+            <h1 id="hero-title"><span class="headline-line">REVIVE THE DEEP</span><br><span class="headline-line">BRIGHTEN THE BLUE</span><br><span class="headline-line">WITH AI</span></h1>
+            <p class="hero-lede">Dive into underwater imaging with aquAI.<br>Our AI tools help you enhance your photos more clearly and naturally.</p>
+            <div class="hero-actions" aria-label="Hero actions">
+              <button class="button button-primary" type="button" data-scroll-target="upload">Go AI</button>
+              <button class="button button-secondary" type="button" data-scroll-target="process">How it works</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section-screen upload-section" id="upload" aria-labelledby="upload-title">
+        <div class="section-inner upload-layout">
+          <div class="section-heading">
+            <p class="eyebrow">ENHANCE IMAGE</p>
+            <h2 id="upload-title">Upload one underwater photograph.</h2>
+            <p>Let AquaAI enhance underwater clarity, restore natural colors, and reveal finer detail.</p>
+          </div>
+
+          <form class="upload-panel" id="upload-form" novalidate>
+            <input id="file-input" name="file" type="file" accept=".jpg,.jpeg,.png,image/jpeg,image/png">
+            <div class="drop-zone" id="drop-zone" tabindex="0" role="button" aria-describedby="upload-help upload-note">
+              <div class="upload-orb" aria-hidden="true">
+                <img data-asset="cameraUploadIcon" alt="">
+              </div>
+              <div>
+                <p class="drop-title">Drop your underwater image here</p>
+                <p id="upload-help" class="drop-meta">JPG, JPEG or PNG / Maximum 5 MB</p>
+              </div>
+              <span class="drop-action">Browse file</span>
+            </div>
+
+            <p id="upload-note" class="upload-note">Upload only underwater photographs. Please do not upload explicit or inappropriate content.</p>
+            <div class="file-summary" id="file-summary" hidden></div>
+            <div class="validation-message" id="validation-message" role="status" aria-live="polite"></div>
+
+            <div class="selected-preview-shell" aria-live="polite">
+              <img id="selected-preview" alt="Selected underwater image preview" hidden>
+              <p id="preview-placeholder">Selected preview will appear after you choose a file.</p>
+            </div>
+
+            <button class="button button-primary submit-button" id="submit-button" type="submit" disabled>Start enhancement</button>
+          </form>
+
+          <div class="state-panel" id="state-panel" aria-live="polite" hidden>
+            <p class="state-title">Ready when you are.</p>
+            <p class="state-copy">Upload an underwater photo to start the AI enhancement flow.</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="section-screen process-section" id="process" aria-labelledby="process-title">
+        <div class="section-inner process-layout">
+          <div class="section-heading">
+            <p class="eyebrow">HOW IT WORKS?</p>
+            <h2 id="process-title">Built to bring back depth, detail, and natural color.</h2>
+          </div>
+
+          <div class="pipeline-carousel" data-step-carousel tabindex="0" aria-label="How aquAI works">
+            <div class="pipeline">
+            <article class="pipeline-stage" aria-label="Step 1 of 3">
+              <span class="stage-index">01</span>
+              <h3>Upload requirements</h3>
+              <ul>
+                <li>Allowed file formats: .jpg, .jpeg, .png</li>
+                <li>Maximum file size: 5 MB</li>
+                <li>Maximum image dimensions: 1024 x 1024</li>
+                <li>Do not upload images containing explicit, inappropriate, or unrelated content.</li>
+              </ul>
+              <p>By uploading an image, you confirm that it is an appropriate underwater photograph and that you have the right to use it.</p>
+            </article>
+            <article class="pipeline-stage" aria-label="Step 2 of 3">
+              <span class="stage-index">02</span>
+              <h3>Upload your photo</h3>
+              <p>Choose the underwater photo you want to enhance and upload it. Our AI will analyze it automatically.</p>
+            </article>
+            <article class="pipeline-stage" aria-label="Step 3 of 3">
+              <span class="stage-index">03</span>
+              <h3>Download enhanced photo</h3>
+              <p>Once the AI finishes processing, download your enhanced photo and enjoy your results.</p>
+            </article>
+            </div>
+            <div class="pipeline-dots" aria-label="Step navigation">
+              <button type="button" class="is-active" aria-label="Show step 1" aria-current="true"></button>
+              <button type="button" aria-label="Show step 2"></button>
+              <button type="button" aria-label="Show step 3"></button>
+            </div>
+          </div>
+
+          <div class="process-cta">
+            <button class="button button-primary" type="button" data-scroll-target="upload">Enhance your image</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="section-screen compare-section" id="compare" aria-labelledby="compare-title">
+        <div class="section-inner compare-layout">
+          <div class="section-heading compact">
+            <p class="eyebrow">BEFORE / AFTER</p>
+            <h2 id="compare-title">Inspect the restoration interactively.</h2>
+          </div>
+
+          <div class="before-after-slider" data-before-after>
+            <img class="ba-image ba-original" data-asset="underwaterBackground" alt="Original low-visibility underwater image">
+            <div class="ba-enhanced-wrap">
+              <img class="ba-image ba-enhanced" data-asset="underwaterBackground" alt="aquAI enhanced underwater image">
+            </div>
+            <div class="ba-label label-original">ORIGINAL</div>
+            <div class="ba-label label-enhanced">AQUAI ENHANCED</div>
+            <div class="ba-divider" aria-hidden="true">
+              <span class="ba-handle"></span>
+            </div>
+            <input class="ba-range" type="range" min="0" max="100" value="50" aria-label="Before and after comparison. Drag right to reveal more original image.">
+          </div>
+        </div>
+      </section>
+
+      <section class="section-screen technology-section" id="technology" aria-labelledby="technology-title">
+        <div class="section-inner technology-layout">
+          <div class="section-heading">
+            <h2 id="technology-title">Who we are?</h2>
+            <p>AquaAI is a collaborative project developed within the AGH Video Quality of Experience (QoE) Team. It combines the research of PhD student specializing in AI-based image processing and development and designing of this website efforts of a software Erasmus+ engineer intern. Together, we aim to improve underwater image quality through intelligent data-driven solutions that bridge science and real world applications.</p>
+          </div>
+
+          <div class="about-content">
+            <div class="partner-row" aria-label="Project partners">
+              <img class="partner-logo qoe-logo" data-asset="qoeLogo" alt="QoE Team logo">
+              <img class="partner-logo agh-logo" data-asset="aghLogo" alt="AGH University of Krakow logo">
+            </div>
+
+            <div class="contact-block">
+              <h3>Interested in our work? Get in touch.</h3>
+              <p><span class="linkedin-icon" aria-hidden="true">in</span>Başak Yaralı (Software Engineer)</p>
+              <p><span class="linkedin-icon" aria-hidden="true">in</span>Doğukan Öztürk (PhD Student)</p>
+            </div>
+          </div>
+
+          <footer class="footer">
+            <span>© 2026 AquaAI. All rights reserved.</span>
+            <button type="button" data-scroll-target="upload">Enhance Image</button>
+          </footer>
+        </div>
+      </section>
+    </main>
+
+    <script type="module" src="./src/main.js"></script>
+  </body>
+</html>
