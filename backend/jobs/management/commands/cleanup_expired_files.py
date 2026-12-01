@@ -1,8 +1,11 @@
 import logging
 import os
+from datetime import timedelta
 
 from django.conf import settings
 from django.core.management.base import BaseCommand
+from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from jobs.models import Job, JobFile
@@ -10,117 +13,123 @@ from jobs.models import Job, JobFile
 logger = logging.getLogger(__name__)
 
 
+def job_is_cleanable(job, now):
+    if job.status == Job.Status.QUEUED:
+        return job.expires_at <= now
+    if job.status == Job.Status.COMPLETED:
+        return job.expires_at <= now
+    if job.status in (Job.Status.EXPIRED, Job.Status.FAILED):
+        return True
+    if job.status == Job.Status.CANCELLED:
+        if job.started_at is None or job.finished_at is not None:
+            return True
+        timeout = getattr(settings, "CELERY_TASK_TIME_LIMIT", 30 * 60)
+        cancelled_at = job.completed_at
+        return bool(
+            cancelled_at
+            and cancelled_at <= now - timedelta(seconds=timeout + 60)
+        )
+    return False
+
+
 class Command(BaseCommand):
-    help = "Delete expired input and output files and clear file references from database"
+    help = "Delete expired and terminal job files without interrupting active inference"
 
     def handle(self, *args, **kwargs):
         now = timezone.now()
+        expired_queued = Q(status=Job.Status.QUEUED, expires_at__lte=now)
+        expired_completed = Q(status=Job.Status.COMPLETED, expires_at__lte=now)
+        has_file_references = (
+            Q(input_filename__isnull=False)
+            | Q(output_filename__isnull=False)
+            | Q(files__storage_path__isnull=False)
+        )
+        terminal_with_files = Q(status=Job.Status.EXPIRED) & has_file_references
+        terminal_with_files |= Q(
+            status__in=[Job.Status.FAILED, Job.Status.CANCELLED]
+        ) & has_file_references
+        candidate_ids = Job.objects.filter(
+            expired_queued | expired_completed | terminal_with_files
+        ).distinct().values_list("id", flat=True)
 
-        expired_jobs = Job.objects.filter(
-            expires_at__lt=now
-        ).exclude(status=Job.Status.EXPIRED)
-
-        self.stdout.write(f"Found {expired_jobs.count()} expired job(s).")
-        self.stdout.write(f"MEDIA_ROOT = {settings.MEDIA_ROOT}")
-
+        media_root = os.path.realpath(settings.MEDIA_ROOT)
         deleted_inputs = 0
         deleted_outputs = 0
+        cleaned_jobs = 0
 
-        for job in expired_jobs:
-            input_deleted = False
-            output_deleted = False
+        for job_id in candidate_ids:
+            with transaction.atomic():
+                try:
+                    job = Job.objects.select_for_update().get(id=job_id)
+                except Job.DoesNotExist:
+                    continue
 
-            input_file = JobFile.objects.filter(
-                job=job,
-                file_type=JobFile.FileType.INPUT,
-            ).first()
+                if not job_is_cleanable(job, now):
+                    continue
 
-            output_file = JobFile.objects.filter(
-                job=job,
-                file_type=JobFile.FileType.OUTPUT,
-            ).first()
+                if job.status == Job.Status.QUEUED:
+                    job.status = Job.Status.EXPIRED
+                    job.finished_at = now
 
-            if input_file and input_file.storage_path:
-                input_path = input_file.storage_path
+                for job_file in JobFile.objects.select_for_update().filter(
+                    job=job,
+                ):
+                    if not job_file.storage_path:
+                        continue
 
-                if not os.path.isabs(input_path):
-                    input_path = os.path.join(settings.MEDIA_ROOT, input_path)
+                    file_path = job_file.storage_path
+                    if not os.path.isabs(file_path):
+                        file_path = os.path.join(media_root, file_path)
+                    file_path = os.path.realpath(file_path)
 
-                self.stdout.write(f"Job {job.id} input path: {input_path}")
-                self.stdout.write(f"Input exists: {os.path.exists(input_path)}")
+                    if (
+                        file_path == media_root
+                        or os.path.commonpath([media_root, file_path]) != media_root
+                    ):
+                        raise ValueError(
+                            f"Refusing to delete job file outside MEDIA_ROOT: "
+                            f"job={job.id}, file={job_file.id}"
+                        )
 
-                if os.path.exists(input_path):
-                    os.remove(input_path)
-                    input_deleted = True
-                    deleted_inputs += 1
+                    if os.path.isfile(file_path):
+                        os.remove(file_path)
+                        if job_file.file_type == JobFile.FileType.INPUT:
+                            deleted_inputs += 1
+                        elif job_file.file_type == JobFile.FileType.OUTPUT:
+                            deleted_outputs += 1
 
-                # Mark file as deleted
-                input_file.is_deleted = True
-                input_file.deleted_at = now
-                input_file.storage_path = None
-                input_file.stored_name = None
-                input_file.sha256_hash = None
-                input_file.save(
+                    job_file.is_deleted = True
+                    job_file.deleted_at = now
+                    job_file.storage_path = None
+                    job_file.stored_name = None
+                    job_file.sha256_hash = None
+                    job_file.save(
+                        update_fields=[
+                            "is_deleted",
+                            "deleted_at",
+                            "storage_path",
+                            "stored_name",
+                            "sha256_hash",
+                            "updated_at",
+                        ]
+                    )
+
+                job.input_filename = None
+                job.output_filename = None
+                job.save(
                     update_fields=[
-                        "is_deleted",
-                        "deleted_at",
-                        "storage_path",
-                        "stored_name",
-                        "sha256_hash",
+                        "input_filename",
+                        "output_filename",
+                        "status",
+                        "finished_at",
                         "updated_at",
                     ]
                 )
-
-            if output_file and output_file.storage_path:
-                output_path = output_file.storage_path
-
-                if not os.path.isabs(output_path):
-                    output_path = os.path.join(settings.MEDIA_ROOT, output_path)
-
-                self.stdout.write(f"Job {job.id} output path: {output_path}")
-                self.stdout.write(f"Output exists: {os.path.exists(output_path)}")
-
-                if os.path.exists(output_path):
-                    os.remove(output_path)
-                    output_deleted = True
-                    deleted_outputs += 1
-
-                # Mark file as deleted
-                output_file.is_deleted = True
-                output_file.deleted_at = now
-                output_file.storage_path = None
-                output_file.stored_name = None
-                output_file.sha256_hash = None
-                output_file.save(
-                    update_fields=[
-                        "is_deleted",
-                        "deleted_at",
-                        "storage_path",
-                        "stored_name",
-                        "sha256_hash",
-                        "updated_at",
-                    ]
-                )
-
-            job.input_filename = None
-            job.output_filename = None
-            job.status = Job.Status.EXPIRED
-            job.save(
-                update_fields=[
-                    "input_filename",
-                    "output_filename",
-                    "status",
-                    "updated_at",
-                ]
-            )
-
-            self.stdout.write(
-                f"Job {job.id}: input_deleted={input_deleted}, output_deleted={output_deleted}"
-            )
+                cleaned_jobs += 1
 
         self.stdout.write(
             self.style.SUCCESS(
-                f"Cleanup completed. Expired jobs={expired_jobs.count()}, "
+                f"Cleanup completed. jobs={cleaned_jobs}, "
                 f"deleted_inputs={deleted_inputs}, deleted_outputs={deleted_outputs}"
             )
         )

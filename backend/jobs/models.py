@@ -26,7 +26,7 @@ class AIModel(models.Model):
 
 def default_expires_at():
     return timezone.now() + timedelta(
-        minutes=getattr(settings, "JOB_EXPIRATION_MINUTES", 10)
+        seconds=getattr(settings, "JOB_QUEUE_TIMEOUT_SECONDS", 180)
     )
 
 
@@ -143,7 +143,7 @@ class JobMetric(models.Model):
     processing_time_ms = models.PositiveIntegerField(null=True, blank=True)
     model_slug = models.CharField(max_length=100, blank=True)
 
-    # Quality metrics (to be populated by GPU service)
+    # Quality metrics (to be populated by the image enhancement model)
     quality_score_before = models.FloatField(null=True, blank=True)
     quality_score_after = models.FloatField(null=True, blank=True)
 

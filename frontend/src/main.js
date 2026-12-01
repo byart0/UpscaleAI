@@ -1,41 +1,17 @@
-import { createJob, getJobDetail, cancelJob, buildDownloadUrl } from './api.js';
-import { formatBytes, validateImageFile } from './validation.js';
-import underwaterBackgroundUrl from './assets/underwater-background.jpeg';
-import qoeLogoUrl from './assets/qoe-logo.png';
-import cameraUploadSourceUrl from './assets/camera-upload-icon.jpeg';
-import waveDownloadSourceUrl from './assets/wave-download-icon.jpeg';
-import cameraUploadIconUrl from './assets/camera-upload-icon-transparent.png';
-import waveDownloadIconUrl from './assets/wave-download-icon-transparent.png';
-import googleDriveLogoUrl from './assets/google-drive-logo.png';
-import aghLogoSourceUrl from './assets/agh-logo.jpg';
-import aghLogoUrl from './assets/agh-logo-white.png';
-
-const suppliedAssetUrls = [
-  underwaterBackgroundUrl,
-  qoeLogoUrl,
-  cameraUploadSourceUrl,
-  waveDownloadSourceUrl,
-  googleDriveLogoUrl,
-  aghLogoSourceUrl,
-];
-
-const imageAssets = {
-  underwaterBackground: underwaterBackgroundUrl,
-  qoeLogo: qoeLogoUrl,
-  cameraUploadIcon: cameraUploadIconUrl,
-  waveDownloadIcon: waveDownloadIconUrl,
-  googleDriveLogo: googleDriveLogoUrl,
-  aghLogo: aghLogoUrl,
-};
+import { createJob, getJobDetail, cancelJob, fetchJobImage } from './api.js';
+import {
+  formatBytes,
+  MAX_DIMENSION_PX,
+  MAX_FILE_SIZE_BYTES,
+  validateImageFile,
+} from './validation.js';
+import { createFileSelectionHandler } from './file-selection.js';
+import { createJobPoller } from './job-poller.js';
+import { setupPointerGlow } from './pointer-glow.js';
 
 const POLL_INTERVAL_MS = 2500;
 const COMPLETE_STATES = ['completed', 'failed', 'cancelled', 'expired'];
-const snapSections = Array.from(document.querySelectorAll('.section-screen'));
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-
-let activeSnapIndex = 0;
-let wheelLocked = false;
-let scrollTicking = false;
 
 const state = {
   selectedFile: null,
@@ -43,8 +19,11 @@ const state = {
   validation: null,
   currentJob: null,
   accessToken: '',
-  pollTimer: null,
+  resultObjectUrl: '',
+  uploading: false,
 };
+
+let jobPoller = null;
 
 const elements = {
   fileInput: document.querySelector('#file-input'),
@@ -58,60 +37,9 @@ const elements = {
   statePanel: document.querySelector('#state-panel'),
 };
 
-function preloadSuppliedAssets() {
-  suppliedAssetUrls.forEach((url) => {
-    const image = new Image();
-    image.decoding = 'async';
-    image.src = url;
-  });
-}
-
-function applyBundledAssets() {
-  preloadSuppliedAssets();
-  document.documentElement.style.setProperty('--underwater-background-image', `url("${imageAssets.underwaterBackground}")`);
-  document.querySelectorAll('[data-asset]').forEach((image) => {
-    const key = image.dataset.asset;
-    if (imageAssets[key]) image.src = imageAssets[key];
-  });
-}
-
-function nearestSnapIndex() {
-  const y = window.scrollY;
-  let nearest = 0;
-  let minDistance = Number.POSITIVE_INFINITY;
-
-  snapSections.forEach((section, index) => {
-    const distance = Math.abs(section.offsetTop - y);
-    if (distance < minDistance) {
-      minDistance = distance;
-      nearest = index;
-    }
-  });
-
-  return nearest;
-}
-
-function setActiveScreen(index) {
-  activeSnapIndex = index;
-  document.body.dataset.screen = String(index);
-}
-
-function snapToIndex(index) {
-  const bounded = Math.max(0, Math.min(snapSections.length - 1, index));
-  setActiveScreen(bounded);
-  snapSections[bounded].scrollIntoView({ behavior: reducedMotion ? 'auto' : 'smooth', block: 'start' });
-}
-
 function scrollToSection(id) {
   const target = document.getElementById(id);
   if (!target) return;
-
-  const index = snapSections.indexOf(target);
-  if (index >= 0) {
-    snapToIndex(index);
-    return;
-  }
-
   target.scrollIntoView({ behavior: reducedMotion ? 'auto' : 'smooth', block: 'start' });
 }
 
@@ -121,10 +49,7 @@ function setValidation(message, type = 'neutral') {
 }
 
 function resetPolling() {
-  if (state.pollTimer) {
-    window.clearTimeout(state.pollTimer);
-    state.pollTimer = null;
-  }
+  jobPoller?.stop();
 }
 
 function showStatePanel() {
@@ -132,7 +57,6 @@ function showStatePanel() {
 }
 
 function setSelectedPreview(file, dimensions) {
-  if (state.selectedObjectUrl) URL.revokeObjectURL(state.selectedObjectUrl);
   state.selectedObjectUrl = dimensions.url;
   elements.selectedPreview.src = dimensions.url;
   elements.selectedPreview.closest('.selected-preview-shell').style.display = 'block';
@@ -142,250 +66,299 @@ function setSelectedPreview(file, dimensions) {
   elements.fileSummary.textContent = `${file.name} / ${formatBytes(file.size)} / ${dimensions.width} x ${dimensions.height}`;
 }
 
-async function handleFile(file) {
+function clearSelectedPreview() {
+  if (state.selectedObjectUrl) URL.revokeObjectURL(state.selectedObjectUrl);
+  state.selectedObjectUrl = '';
+  elements.selectedPreview.removeAttribute('src');
+  elements.selectedPreview.hidden = true;
+  elements.selectedPreview.closest('.selected-preview-shell').style.display = 'none';
+  elements.previewPlaceholder.hidden = false;
+  elements.fileSummary.hidden = true;
+}
+
+function releaseResultPreview() {
+  if (state.resultObjectUrl) URL.revokeObjectURL(state.resultObjectUrl);
+  state.resultObjectUrl = '';
+}
+
+function createTextElement(tagName, className, text) {
+  const element = document.createElement(tagName);
+  if (className) element.className = className;
+  element.textContent = text;
+  return element;
+}
+
+function createActionButton(label, onClick, className = 'secondary-pill') {
+  const button = createTextElement('button', className, label);
+  button.type = 'button';
+  button.addEventListener('click', onClick);
+  return button;
+}
+
+function setPanelContent(...children) {
+  elements.statePanel.replaceChildren(...children);
+  showStatePanel();
+}
+
+function clearActiveJob() {
   resetPolling();
+  state.currentJob = null;
+  state.accessToken = '';
+  releaseResultPreview();
+  clearSelectedPreview();
   state.selectedFile = null;
   state.validation = null;
   elements.submitButton.disabled = true;
-  elements.fileSummary.hidden = true;
-  setValidation('Checking your image...', 'neutral');
-
-  try {
-    const result = await validateImageFile(file);
-    if (!result.valid) {
-      setValidation(result.message, 'error');
-      return;
-    }
-
-    state.selectedFile = file;
-    state.validation = result;
-    setSelectedPreview(file, result.dimensions);
-    elements.submitButton.disabled = false;
-    setValidation('Image looks ready for enhancement.', 'success');
-  } catch (error) {
-    setValidation(error.message, 'error');
-  }
+  setValidation('', 'neutral');
+  renderIdle();
+  scrollToSection('upload');
 }
 
 function renderIdle() {
-  elements.statePanel.hidden = true;
-  elements.statePanel.innerHTML = `
-    <p class="state-title">Ready when you are.</p>
-    <p class="state-copy">Upload an underwater photo to start the AI enhancement flow.</p>
-  `;
+  setPanelContent(
+    createTextElement('p', 'state-kicker', 'YOUR RESULT'),
+    createTextElement('p', 'state-title', 'Your photo will appear here.'),
+    createTextElement('p', 'state-copy', 'Choose an image to get started. Your job status and download will show in this panel.'),
+  );
+}
+
+function updateUploadConstraints() {
+  const uploadHelp = document.querySelector('#upload-help');
+  const dimensionGuidance = document.querySelector('[data-upload-dimensions]');
+  if (uploadHelp) {
+    uploadHelp.textContent =
+      `JPG, JPEG or PNG / Maximum ${formatBytes(MAX_FILE_SIZE_BYTES)} / ${MAX_DIMENSION_PX} px per side`;
+  }
+  if (dimensionGuidance) {
+    dimensionGuidance.textContent =
+      `Maximum image dimensions: ${MAX_DIMENSION_PX} x ${MAX_DIMENSION_PX}`;
+  }
 }
 
 function renderProcessing(job) {
-  showStatePanel();
   const canCancel = ['queued', 'processing'].includes(job.status);
-  elements.statePanel.innerHTML = `
-    <div class="loader" aria-hidden="true"></div>
-    <p class="state-title">Enhancing your underwater image...</p>
-    <p class="state-copy">Current status: <strong>${job.status}</strong></p>
-    ${canCancel ? '<button class="secondary-pill" id="cancel-button" type="button">Cancel enhancement</button>' : ''}
-  `;
+  const loader = document.createElement('div');
+  loader.className = 'loader';
+  loader.setAttribute('aria-hidden', 'true');
+  const status = createTextElement('strong', '', job.status);
+  const statusCopy = createTextElement('p', 'state-copy', 'Current status: ');
+  statusCopy.append(status);
+  const children = [
+    loader,
+    createTextElement('p', 'state-title', 'Upscaling your image...'),
+    statusCopy,
+  ];
 
-  document.querySelector('#cancel-button')?.addEventListener('click', async () => {
-    try {
-      await cancelJob(state.currentJob.id, state.accessToken);
+  if (canCancel) {
+    children.push(createActionButton('Cancel job', async (event) => {
+      event.currentTarget.disabled = true;
+      event.currentTarget.textContent = 'Cancelling...';
       resetPolling();
-      await refreshJob();
-    } catch (error) {
-      renderError(`Cancel failed: ${error.message}`);
-    }
-  });
+      try {
+        const response = await cancelJob(state.currentJob.id, state.accessToken);
+        if (response.job) {
+          state.currentJob = response.job;
+          await renderJob(response.job);
+        } else {
+          refreshJob();
+        }
+      } catch (error) {
+        appendPanelNotice(`Cancellation failed: ${error.message}`);
+        jobPoller.start();
+      }
+    }));
+  }
+  setPanelContent(...children);
 }
 
-function renderCompleted(job) {
-  showStatePanel();
-  const downloadHref = job.download_url ? buildDownloadUrl(job.download_url, state.accessToken) : '';
-  elements.statePanel.innerHTML = `
-    <div class="comparison" data-before-after>
-      <img class="comparison-image comparison-before" src="${state.selectedObjectUrl}" alt="Original uploaded underwater image">
-      <div class="comparison-after">
-        <img class="comparison-image" src="${downloadHref}" alt="aquAI enhanced underwater image">
-      </div>
-      <div class="comparison-label label-original">ORIGINAL</div>
-      <div class="comparison-label label-enhanced">AQUAI ENHANCED</div>
-      <div class="comparison-divider" aria-hidden="true">
-        <span class="comparison-handle"></span>
-      </div>
-      <input class="comparison-slider" type="range" min="0" max="100" value="50" aria-label="Completed image comparison. Drag right to reveal more original image.">
-    </div>
-    <p class="state-title">Your enhanced photo is ready.</p>
-    <div class="result-actions">
-      <a class="download-link" href="${downloadHref}" download>Download enhanced photo</a>
-      <button class="secondary-pill" id="another-button" type="button">Enhance another photo</button>
-    </div>
-  `;
+function appendPanelNotice(message) {
+  let notice = elements.statePanel.querySelector('.state-notice');
+  if (!notice) {
+    notice = createTextElement('p', 'state-copy state-notice', '');
+    elements.statePanel.append(notice);
+  }
+  notice.textContent = message;
+}
 
-  initBeforeAfterSliders(elements.statePanel);
-  document.querySelector('#another-button').addEventListener('click', () => {
-    resetPolling();
-    state.currentJob = null;
-    state.accessToken = '';
-    renderIdle();
-    scrollToSection('upload');
-  });
+function renderResultUnavailable(error, job) {
+  const message = error.status === 410
+    ? 'This result has expired. Upload the image again to create a new result.'
+    : error.status === 404
+      ? 'The result image could not be found. Upload the image again to create a new result.'
+      : error.status === 403
+        ? 'Access to this result was denied. Start a new job to continue.'
+        : error.message || 'The result image could not be loaded.';
+  const children = [
+    createTextElement('p', 'state-title', 'Result unavailable'),
+    createTextElement('p', 'state-copy', message),
+  ];
+
+  if (!error.status || error.status === 408 || error.status === 429 || error.status >= 500) {
+    children.push(createActionButton('Retry loading result', () => renderCompleted(job)));
+  }
+  children.push(createActionButton('Upload another image', clearActiveJob));
+  setPanelContent(...children);
+}
+
+async function renderCompleted(job) {
+  if (!job.download_url) {
+    renderResultUnavailable({ status: 404 }, job);
+    return;
+  }
+
+  const loader = document.createElement('div');
+  loader.className = 'loader';
+  loader.setAttribute('aria-hidden', 'true');
+  setPanelContent(
+    loader,
+    createTextElement('p', 'state-title', 'Preparing your upscaled image...'),
+    createTextElement('p', 'state-copy', 'Loading the protected result.'),
+  );
+
+  try {
+    const imageBlob = await fetchJobImage(job.download_url, state.accessToken);
+    if (state.currentJob?.id !== job.id || state.currentJob.status !== 'completed') return;
+
+    releaseResultPreview();
+    state.resultObjectUrl = URL.createObjectURL(imageBlob);
+    const enhanced = document.createElement('img');
+    enhanced.className = 'result-preview';
+    enhanced.src = state.resultObjectUrl;
+    enhanced.alt = 'Your upscaled photo';
+    const previewFrame = document.createElement('div');
+    previewFrame.className = 'result-preview-frame';
+    previewFrame.append(enhanced);
+
+    const actions = document.createElement('div');
+    actions.className = 'result-actions';
+    const download = createTextElement('a', 'download-link', 'Download upscaled photo');
+    download.href = state.resultObjectUrl;
+    download.download = job.display_output_name || 'upscaled-image.png';
+    const another = createActionButton('Upscale another photo', clearActiveJob);
+    actions.append(download, another);
+
+    const children = [
+      createTextElement('p', 'state-kicker', 'UPSCALE COMPLETE'),
+      previewFrame,
+      createTextElement('p', 'state-title', 'Your photo is ready to download.'),
+    ];
+    if (job.output_width && job.output_height) {
+      children.push(
+        createTextElement('p', 'state-copy', `Output size: ${job.output_width} x ${job.output_height} px`),
+      );
+    }
+    children.push(actions);
+    setPanelContent(...children);
+  } catch (error) {
+    if (state.currentJob?.id === job.id) renderResultUnavailable(error, job);
+  }
 }
 
 function renderTerminal(job) {
-  showStatePanel();
   const message = job.failure?.message || `The job ended with status: ${job.status}.`;
-  elements.statePanel.innerHTML = `
-    <p class="state-title">${job.status}</p>
-    <p class="state-copy">${message}</p>
-    <button class="secondary-pill" id="retry-button" type="button">Upload another image</button>
-  `;
-  document.querySelector('#retry-button').addEventListener('click', () => scrollToSection('upload'));
+  setPanelContent(
+    createTextElement('p', 'state-title', `Job ${job.status}`),
+    createTextElement('p', 'state-copy', message),
+    createActionButton('Upload another image', clearActiveJob),
+  );
 }
 
 function renderError(message) {
-  showStatePanel();
-  elements.statePanel.innerHTML = `
-    <p class="state-title">Something went wrong.</p>
-    <p class="state-copy">${message}</p>
-    <button class="secondary-pill" id="retry-button" type="button">Try another image</button>
-  `;
-  document.querySelector('#retry-button').addEventListener('click', () => scrollToSection('upload'));
+  setPanelContent(
+    createTextElement('p', 'state-title', 'Something went wrong.'),
+    createTextElement('p', 'state-copy', message),
+    createActionButton('Choose another image', () => scrollToSection('upload')),
+  );
 }
 
-function renderJob(job) {
+function renderPollingRecovery(error) {
+  setPanelContent(
+    createTextElement('p', 'state-title', 'We lost the connection.'),
+    createTextElement(
+      'p',
+      'state-copy',
+      `Automatic status checks paused after several attempts. ${error.message}`,
+    ),
+    createActionButton('Check job status again', () => jobPoller.retry()),
+    createActionButton('Upload another image', clearActiveJob),
+  );
+}
+
+function renderPollingError(error) {
+  if (error.status === 410) {
+    renderTerminal({ ...state.currentJob, status: 'expired' });
+    return;
+  }
+
+  const message = error.status === 403
+    ? 'Access to this job was denied. The saved access token may no longer be valid.'
+    : error.status === 404
+      ? 'This job could not be found. It may have expired or been removed.'
+      : error.message || 'The job status could not be retrieved.';
+  renderError(message);
+}
+
+async function renderJob(job) {
   if (job.status === 'completed') {
-    renderCompleted(job);
+    await renderCompleted(job);
   } else if (['queued', 'processing'].includes(job.status)) {
     renderProcessing(job);
   } else if (COMPLETE_STATES.includes(job.status)) {
     renderTerminal(job);
   } else {
-    renderProcessing(job);
+    renderError(`The server returned an unknown job status: ${job.status}`);
   }
 }
 
-async function refreshJob() {
-  const job = await getJobDetail(state.currentJob.id, state.accessToken);
-  state.currentJob = job;
-  renderJob(job);
-
-  if (!COMPLETE_STATES.includes(job.status)) {
-    state.pollTimer = window.setTimeout(refreshJob, POLL_INTERVAL_MS);
-  }
+function refreshJob() {
+  jobPoller.start();
 }
 
 async function submitUpload(event) {
   event.preventDefault();
-  if (!state.selectedFile || !state.validation?.valid) return;
+  if (state.uploading || !state.selectedFile || !state.validation?.valid) return;
 
+  state.uploading = true;
   resetPolling();
+  releaseResultPreview();
+  state.currentJob = null;
+  state.accessToken = '';
   showStatePanel();
   elements.submitButton.disabled = true;
   setValidation('Uploading...', 'neutral');
-  elements.statePanel.innerHTML = `
-    <div class="loader" aria-hidden="true"></div>
-    <p class="state-title">Uploading your underwater image...</p>
-    <p class="state-copy">Please keep this page open while aquAI starts the job.</p>
-  `;
+  const loader = document.createElement('div');
+  loader.className = 'loader';
+  loader.setAttribute('aria-hidden', 'true');
+  setPanelContent(
+    loader,
+    createTextElement('p', 'state-title', 'Uploading your image...'),
+    createTextElement('p', 'state-copy', 'Please keep this page open while the job is created.'),
+  );
   scrollToSection('upload');
 
   try {
     const created = await createJob({ file: state.selectedFile });
+    if (!created.id || !created.access_token) {
+      throw new Error('The server response did not include a job ID and access token.');
+    }
     state.currentJob = { id: created.id, status: created.status };
     state.accessToken = created.access_token;
-    setValidation('Upload complete. aquAI is processing your image.', 'success');
-    await refreshJob();
+    setValidation('Upload complete. Your image is being processed.', 'success');
+    refreshJob();
   } catch (error) {
     elements.submitButton.disabled = false;
     setValidation(error.message, 'error');
     renderError(error.message);
+  } finally {
+    state.uploading = false;
   }
-}
-
-function setComparisonPosition(slider, value) {
-  const bounded = Math.max(0, Math.min(100, Number(value)));
-  slider.style.setProperty('--position', `${bounded}%`);
-  slider.style.setProperty('--position-number', String(bounded || 0.001));
-  const input = slider.querySelector('input[type="range"]');
-  if (input) input.value = String(bounded);
-}
-
-function initBeforeAfterSliders(root = document) {
-  root.querySelectorAll('[data-before-after]').forEach((slider) => {
-    if (slider.dataset.ready === 'true') return;
-    slider.dataset.ready = 'true';
-    const input = slider.querySelector('input[type="range"]');
-    if (!input) return;
-
-    setComparisonPosition(slider, input.value);
-    input.addEventListener('input', () => setComparisonPosition(slider, input.value));
-  });
-}
-
-function initStepCarousel() {
-  const carousel = document.querySelector('[data-step-carousel]');
-  if (!carousel) return;
-
-  const dots = Array.from(carousel.querySelectorAll('.pipeline-dots button'));
-  const slides = Array.from(carousel.querySelectorAll('.pipeline-stage'));
-  let activeIndex = 0;
-  let touchStartX = 0;
-
-  function setActiveStep(index) {
-    activeIndex = Math.max(0, Math.min(slides.length - 1, index));
-    carousel.style.setProperty('--step-index', String(activeIndex));
-    dots.forEach((dot, dotIndex) => {
-      const isActive = dotIndex === activeIndex;
-      dot.classList.toggle('is-active', isActive);
-      dot.setAttribute('aria-current', isActive ? 'true' : 'false');
-    });
-  }
-
-  dots.forEach((dot, index) => {
-    dot.addEventListener('click', () => setActiveStep(index));
-  });
-
-  carousel.addEventListener('keydown', (event) => {
-    if (event.key === 'ArrowRight') {
-      event.preventDefault();
-      setActiveStep(activeIndex + 1);
-    }
-    if (event.key === 'ArrowLeft') {
-      event.preventDefault();
-      setActiveStep(activeIndex - 1);
-    }
-  });
-
-  carousel.addEventListener('touchstart', (event) => {
-    touchStartX = event.changedTouches[0]?.clientX || 0;
-  }, { passive: true });
-
-  carousel.addEventListener('touchend', (event) => {
-    const touchEndX = event.changedTouches[0]?.clientX || 0;
-    const deltaX = touchEndX - touchStartX;
-    if (Math.abs(deltaX) < 40) return;
-    setActiveStep(activeIndex + (deltaX < 0 ? 1 : -1));
-  }, { passive: true });
-
-  setActiveStep(0);
-}
-
-function initNavigation() {
-  document.querySelectorAll('[data-scroll-target]').forEach((button) => {
-    button.addEventListener('click', () => scrollToSection(button.dataset.scrollTarget));
-  });
 }
 
 function initUpload() {
   elements.fileInput.addEventListener('change', (event) => {
     const file = event.target.files?.[0];
-    if (file) handleFile(file);
-  });
-
-  elements.dropZone.addEventListener('click', () => elements.fileInput.click());
-  elements.dropZone.addEventListener('keydown', (event) => {
-    if (event.key === 'Enter' || event.key === ' ') {
-      event.preventDefault();
-      elements.fileInput.click();
-    }
+    event.target.value = '';
+    if (file) selectNewFile(file);
   });
 
   ['dragenter', 'dragover'].forEach((eventName) => {
@@ -404,61 +377,84 @@ function initUpload() {
 
   elements.dropZone.addEventListener('drop', (event) => {
     const file = event.dataTransfer.files?.[0];
-    if (file) handleFile(file);
+    if (file) selectNewFile(file);
   });
 
   elements.form.addEventListener('submit', submitUpload);
 }
 
-function initScreenSnap() {
-  setActiveScreen(nearestSnapIndex());
+const handleFile = createFileSelectionHandler({
+  validate: validateImageFile,
+  onStart: () => {
+    if (state.currentJob && COMPLETE_STATES.includes(state.currentJob.status)) {
+      resetPolling();
+      state.currentJob = null;
+      state.accessToken = '';
+      releaseResultPreview();
+      renderIdle();
+    }
+    state.selectedFile = null;
+    state.validation = null;
+    clearSelectedPreview();
+    elements.submitButton.disabled = true;
+    setValidation('Checking your image...', 'neutral');
+  },
+  onValid: (file, result) => {
+    state.selectedFile = file;
+    state.validation = result;
+    setSelectedPreview(file, result.dimensions);
+    elements.submitButton.disabled = false;
+    setValidation('Image looks ready to upscale.', 'success');
+  },
+  onInvalid: (result) => setValidation(result.message, 'error'),
+  onError: (error) => setValidation(error.message, 'error'),
+  disposeResult: (result) => {
+    if (result?.dimensions?.url) URL.revokeObjectURL(result.dimensions.url);
+  },
+});
 
-  window.addEventListener('scroll', () => {
-    if (scrollTicking) return;
-    scrollTicking = true;
-    window.requestAnimationFrame(() => {
-      setActiveScreen(nearestSnapIndex());
-      scrollTicking = false;
-    });
-  }, { passive: true });
-
-  if (!reducedMotion && window.matchMedia('(pointer: fine)').matches) {
-    window.addEventListener('wheel', (event) => {
-      if (Math.abs(event.deltaY) < 12 || event.ctrlKey) return;
-      event.preventDefault();
-      if (wheelLocked) return;
-      setActiveScreen(nearestSnapIndex());
-      snapToIndex(activeSnapIndex + Math.sign(event.deltaY));
-      wheelLocked = true;
-      window.setTimeout(() => { wheelLocked = false; }, 720);
-    }, { passive: false });
+function selectNewFile(file) {
+  const activeJob = state.currentJob && !COMPLETE_STATES.includes(state.currentJob.status);
+  if (state.uploading || activeJob) {
+    setValidation('Wait for the current job to finish or cancel it before choosing another image.', 'error');
+    return;
   }
-
-  window.addEventListener('keydown', (event) => {
-    if (event.defaultPrevented || ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
-    if (event.key === 'PageDown' || event.key === 'ArrowDown') {
-      event.preventDefault();
-      snapToIndex(nearestSnapIndex() + 1);
-    }
-    if (event.key === 'PageUp' || event.key === 'ArrowUp') {
-      event.preventDefault();
-      snapToIndex(nearestSnapIndex() - 1);
-    }
-    if (event.key === 'Home') {
-      event.preventDefault();
-      snapToIndex(0);
-    }
-    if (event.key === 'End') {
-      event.preventDefault();
-      snapToIndex(snapSections.length - 1);
-    }
-  });
+  handleFile(file);
 }
 
-applyBundledAssets();
-initNavigation();
+jobPoller = createJobPoller({
+  fetchStatus: () => getJobDetail(state.currentJob.id, state.accessToken),
+  onStatus: async (job) => {
+    state.currentJob = job;
+    await renderJob(job);
+  },
+  onRetry: (_error, attempt, total, delay) => {
+    appendPanelNotice(`Connection interrupted. Retrying status check ${attempt} of ${total} in ${Math.ceil(delay / 1000)} seconds.`);
+  },
+  onExhausted: renderPollingRecovery,
+  onFatal: renderPollingError,
+  isTerminal: (job) => COMPLETE_STATES.includes(job.status),
+  intervalMs: POLL_INTERVAL_MS,
+});
+
+window.addEventListener('pagehide', (event) => {
+  if (event.persisted) return;
+  resetPolling();
+  if (state.selectedObjectUrl) URL.revokeObjectURL(state.selectedObjectUrl);
+  releaseResultPreview();
+});
+
+window.addEventListener('pageshow', (event) => {
+  if (
+    event.persisted
+    && state.currentJob
+    && !COMPLETE_STATES.includes(state.currentJob.status)
+  ) {
+    jobPoller.start();
+  }
+});
+
+updateUploadConstraints();
 initUpload();
-initBeforeAfterSliders();
-initStepCarousel();
-initScreenSnap();
+setupPointerGlow(document.querySelectorAll('.hero, .workspace-card'));
 renderIdle();

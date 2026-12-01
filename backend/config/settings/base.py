@@ -9,19 +9,15 @@ https://docs.djangoproject.com/en/5.2/topics/settings/
 For the full list of settings and their values, see
 https://docs.djangoproject.com/en/5.2/ref/settings/
 """
-import environ
-from pathlib import Path
 import os
+from pathlib import Path
+from urllib.parse import urlsplit, urlunsplit
 
+import environ
+
+from corsheaders.defaults import default_headers
 from django.core.exceptions import ImproperlyConfigured
 
-CELERY_BROKER_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
-CELERY_RESULT_BACKEND = os.getenv("REDIS_URL", "redis://localhost:6379/0")
-CELERY_ACCEPT_CONTENT = ["json"]
-CELERY_TASK_SERIALIZER = "json"
-CELERY_RESULT_SERIALIZER = "json"
-CELERY_TIMEZONE = "Europe/Warsaw"
-CELERY_TASK_TRACK_STARTED = True
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 
@@ -175,53 +171,129 @@ REST_FRAMEWORK = {
     ],
     'EXCEPTION_HANDLER': 'jobs.exception_handlers.api_exception_handler',
     'DEFAULT_THROTTLE_RATES': {
-        # CRITICAL: Rate limit anonymous uploads to prevent DoS
         'upload': os.getenv('RATE_LIMIT_UPLOADS', '10/hour'),
+        'job_status': os.getenv("RATE_LIMIT_JOB_STATUS", "120/minute"),
+        'job_cancel': os.getenv("RATE_LIMIT_JOB_CANCEL", "10/hour"),
+        'job_download': os.getenv("RATE_LIMIT_JOB_DOWNLOAD", "30/minute"),
     },
+    "NUM_PROXIES": 0,
 }
 
 # CRITICAL: File upload size limits
 MAX_FILE_SIZE = int_env('MAX_FILE_SIZE', 5 * 1024 * 1024, min_value=1)
 DATA_UPLOAD_MAX_MEMORY_SIZE = int_env(
     'DATA_UPLOAD_MAX_MEMORY_SIZE',
-    MAX_FILE_SIZE,
+    MAX_FILE_SIZE + 256 * 1024,
     min_value=1,
 )
 FILE_UPLOAD_MAX_MEMORY_SIZE = int_env(
     'FILE_UPLOAD_MAX_MEMORY_SIZE',
-    MAX_FILE_SIZE,
+    min(MAX_FILE_SIZE, 1024 * 1024),
     min_value=1,
 )
 DATA_UPLOAD_MAX_NUMBER_FIELDS = int_env(
     'DATA_UPLOAD_MAX_NUMBER_FIELDS',
-    100,
+    20,
     min_value=1,
 )
+MAX_REQUEST_BODY_BYTES = int_env(
+    "MAX_REQUEST_BODY_BYTES",
+    MAX_FILE_SIZE + 256 * 1024,
+    min_value=1,
+)
+FILE_UPLOAD_HANDLERS = [
+    "jobs.uploads.BoundedUploadHandler",
+    "django.core.files.uploadhandler.MemoryFileUploadHandler",
+    "django.core.files.uploadhandler.TemporaryFileUploadHandler",
+]
 
 # CRITICAL: Image validation limits
 MAX_IMAGE_PIXELS = int_env('MAX_IMAGE_PIXELS', 20000 * 20000, min_value=1)
 MAX_RESOLUTION = int_env('MAX_RESOLUTION', 8192, min_value=1)
 
-# CRITICAL: GPU output size limit
+# PULSE Fast 2x runs on CPU and rejects larger inputs instead of resizing them.
+PULSE_MODEL_PATH = Path(
+    os.getenv(
+        "PULSE_MODEL_PATH",
+        str(BASE_DIR / "models" / "pulse" / "2x_pulse_fast.onnx"),
+    )
+)
+PULSE_MAX_INPUT_RESOLUTION = int_env(
+    "PULSE_MAX_INPUT_RESOLUTION",
+    512,
+    min_value=1,
+)
+PULSE_INTRA_OP_NUM_THREADS = int_env(
+    "PULSE_INTRA_OP_NUM_THREADS",
+    1,
+    min_value=1,
+)
+PULSE_INTER_OP_NUM_THREADS = int_env(
+    "PULSE_INTER_OP_NUM_THREADS",
+    1,
+    min_value=1,
+)
+
+# CRITICAL: Processed image output size limit
 MAX_OUTPUT_IMAGE_SIZE = int_env('MAX_OUTPUT_IMAGE_SIZE', 50 * 1024 * 1024, min_value=1)
 
 # File retention / job expiration
 JOB_EXPIRATION_MINUTES = int_env('JOB_EXPIRATION_MINUTES', 10, min_value=1)
+JOB_QUEUE_TIMEOUT_SECONDS = int_env('JOB_QUEUE_TIMEOUT_SECONDS', 180, min_value=1)
+GLOBAL_ACTIVE_JOB_LIMIT = int_env("GLOBAL_ACTIVE_JOB_LIMIT", 6, min_value=1)
+GLOBAL_ADMISSION_UPLOAD_LEASE_SECONDS = int_env(
+    "GLOBAL_ADMISSION_UPLOAD_LEASE_SECONDS",
+    300,
+    min_value=1,
+)
+ADMISSION_RETRY_AFTER_SECONDS = int_env(
+    "ADMISSION_RETRY_AFTER_SECONDS",
+    60,
+    min_value=1,
+)
+JOB_METADATA_RETENTION_DAYS = int_env(
+    "JOB_METADATA_RETENTION_DAYS",
+    30,
+    min_value=1,
+)
+JOB_STALE_PROCESSING_GRACE_SECONDS = int_env(
+    "JOB_STALE_PROCESSING_GRACE_SECONDS",
+    120,
+    min_value=1,
+)
 
 MEDIA_URL = '/media/'
 MEDIA_ROOT = BASE_DIR / 'media'
 
 # Celery Configuration
-CELERY_BROKER_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
-CELERY_RESULT_BACKEND = os.getenv("REDIS_URL", "redis://localhost:6379/1")
+REDIS_URL = env("REDIS_URL", default="redis://localhost:6379/0")
+CELERY_BROKER_URL = env("CELERY_BROKER_URL", default=REDIS_URL)
+
+
+def redis_database_url(url, database):
+    parts = urlsplit(url)
+    return urlunsplit((parts.scheme, parts.netloc, f"/{database}", parts.query, parts.fragment))
+
+
+CELERY_RESULT_BACKEND = env(
+    "CELERY_RESULT_BACKEND",
+    default=redis_database_url(REDIS_URL, 1),
+)
 CELERY_ACCEPT_CONTENT = ["json"]
 CELERY_TASK_SERIALIZER = "json"
 CELERY_RESULT_SERIALIZER = "json"
 CELERY_TIMEZONE = "UTC"
+CELERY_RESULT_EXPIRES = int_env("CELERY_RESULT_EXPIRES", 86400, min_value=1)
+CELERY_TASK_ACKS_LATE = False
+CELERY_PROCESSING_WORKER_CONCURRENCY = int_env(
+    "CELERY_PROCESSING_WORKER_CONCURRENCY",
+    1,
+    min_value=1,
+)
 CELERY_TASK_TRACK_STARTED = True
 CELERY_TASK_TIME_LIMIT = int_env('CELERY_TASK_TIME_LIMIT', 30 * 60, min_value=1)
 CELERY_TASK_SOFT_TIME_LIMIT = int_env('CELERY_TASK_SOFT_TIME_LIMIT', 25 * 60, min_value=1)
-CELERY_WORKER_PREFETCH_MULTIPLIER = int_env('CELERY_WORKER_PREFETCH_MULTIPLIER', 4, min_value=1)
+CELERY_WORKER_PREFETCH_MULTIPLIER = int_env('CELERY_WORKER_PREFETCH_MULTIPLIER', 1, min_value=1)
 CELERY_WORKER_MAX_TASKS_PER_CHILD = int_env('CELERY_WORKER_MAX_TASKS_PER_CHILD', 1000, min_value=1)
 CELERY_BROKER_CONNECTION_TIMEOUT = int_env('CELERY_BROKER_CONNECTION_TIMEOUT', 2, min_value=1)
 CELERY_BROKER_TRANSPORT_OPTIONS = {
@@ -233,13 +305,53 @@ CELERY_BROKER_TRANSPORT_OPTIONS = {
 # rate limits because every process/container keeps separate counters.
 REDIS_CACHE_URL = env(
     'REDIS_CACHE_URL',
-    default=os.getenv("REDIS_URL", "redis://localhost:6379/2"),
+    default=redis_database_url(REDIS_URL, 2),
 )
+def validate_production_secrets():
+    if len(SECRET_KEY) < 50 or SECRET_KEY.lower().startswith(
+        ("replace-with-", "your-secret", "django-insecure")
+    ):
+        raise ImproperlyConfigured(
+            "Production SECRET_KEY must be unique and at least 50 characters."
+        )
+
+    database_password = DATABASES["default"]["PASSWORD"]
+    if (
+        len(database_password) < 16
+        or database_password.lower().startswith(("replace-with-", "change-me", "password"))
+    ):
+        raise ImproperlyConfigured(
+            "Production DB_PASSWORD must be a unique value of at least 16 characters."
+        )
+
+    for redis_url_name, redis_url in (
+        ("REDIS_URL", REDIS_URL),
+        ("CELERY_BROKER_URL", CELERY_BROKER_URL),
+        ("CELERY_RESULT_BACKEND", CELERY_RESULT_BACKEND),
+        ("REDIS_CACHE_URL", REDIS_CACHE_URL),
+    ):
+        redis_password = urlsplit(redis_url).password
+        if (
+            not redis_password
+            or len(redis_password) < 24
+            or redis_password.lower().startswith(
+                ("replace-with-", "change-me", "password")
+            )
+        ):
+            raise ImproperlyConfigured(
+                f"{redis_url_name} must include a unique Redis password of at least 24 characters."
+            )
+
+
+if not DEBUG:
+    validate_production_secrets()
+
+
 CACHES = {
     "default": {
         "BACKEND": "django.core.cache.backends.redis.RedisCache",
         "LOCATION": REDIS_CACHE_URL,
-        "KEY_PREFIX": env("CACHE_KEY_PREFIX", default="aghapp"),
+        "KEY_PREFIX": env("CACHE_KEY_PREFIX", default="upscaleai"),
         "TIMEOUT": int_env("CACHE_DEFAULT_TIMEOUT", 300, min_value=1),
     }
 }
@@ -276,10 +388,6 @@ LOGGING = {
     },
 }
 
-# GPU Service Configuration
-GPU_SERVICE_URL = env('GPU_SERVICE_URL', default='http://localhost:9000')
-GPU_SERVICE_TIMEOUT = int_env('GPU_SERVICE_TIMEOUT', 300, min_value=1)
-
 # CORS Configuration
 CORS_ALLOWED_ORIGINS = env.list(
     'CORS_ALLOWED_ORIGINS',
@@ -290,7 +398,8 @@ CORS_ALLOWED_ORIGINS = env.list(
         'http://127.0.0.1:5173',
     ]
 )
-CORS_ALLOW_CREDENTIALS = True
+CORS_ALLOW_HEADERS = (*default_headers, "x-job-access-token")
+CORS_ALLOW_CREDENTIALS = False
 
 # CSRF Configuration
 CSRF_TRUSTED_ORIGINS = env.list(
@@ -303,12 +412,18 @@ CSRF_TRUSTED_ORIGINS = env.list(
     ]
 )
 
-# Security Headers (for production behind reverse proxy)
+# Security headers. Trust forwarded HTTPS only when an explicitly trusted
+# reverse proxy sanitizes X-Forwarded-Proto.
 if not DEBUG:
-    SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+    SECURE_CONTENT_TYPE_NOSNIFF = True
+    SECURE_BROWSER_XSS_FILTER = True
+    X_FRAME_OPTIONS = "DENY"
     SESSION_COOKIE_SECURE = True
     CSRF_COOKIE_SECURE = True
     SECURE_HSTS_SECONDS = 31536000
     SECURE_HSTS_INCLUDE_SUBDOMAINS = True
     SECURE_HSTS_PRELOAD = True
-
+    SECURE_REFERRER_POLICY = "same-origin"
+    SECURE_CROSS_ORIGIN_OPENER_POLICY = "same-origin"
+    if env.bool("TRUSTED_PROXY_SSL_HEADER", default=False):
+        SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')

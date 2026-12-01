@@ -5,6 +5,7 @@ Image validation and processing utilities.
 import hashlib
 import io
 import os
+import warnings
 from typing import Tuple
 
 from PIL import Image
@@ -50,33 +51,53 @@ def validate_uploaded_image(file) -> None:
         raise ValidationError(
             f"Invalid file extension. Allowed: {', '.join(ALLOWED_EXTENSIONS)}"
         )
-    
+
     # Validate it's a real image with Pillow
     try:
-        # Reset file pointer
         file.seek(0)
-        image = Image.open(file)
-        image.verify()
-        
-        # Get image dimensions
-        file.seek(0)
-        image = Image.open(file)
-        width, height = image.size
-        
-        # Check max resolution
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", Image.DecompressionBombWarning)
+            image = Image.open(file)
+            width, height = image.size
+            image_format = image.format
+
+        expected_content_types = {
+            "JPEG": ("image/jpeg", {".jpg", ".jpeg"}),
+            "PNG": ("image/png", {".png"}),
+        }
+        expected = expected_content_types.get(image_format)
+        if expected is None or file.content_type != expected[0] or ext.lower() not in expected[1]:
+            raise ValidationError("Image content does not match its declared type.")
+
         max_resolution = getattr(settings, "MAX_RESOLUTION", 8192)
         if width > max_resolution or height > max_resolution:
             raise ValidationError(
                 f"Image resolution too large. Max {max_resolution}x{max_resolution}."
             )
-        
-        # Reset file pointer for later reading
+
+        pulse_max_resolution = getattr(settings, "PULSE_MAX_INPUT_RESOLUTION", None)
+        if pulse_max_resolution and (
+            width > pulse_max_resolution or height > pulse_max_resolution
+        ):
+            raise ValidationError(
+                f"Image dimensions {width}x{height} exceed the PULSE processing "
+                f"limit of {pulse_max_resolution}x{pulse_max_resolution} pixels."
+            )
+        max_pixels = getattr(settings, "MAX_IMAGE_PIXELS", 20000 * 20000)
+        if width * height > max_pixels:
+            raise ValidationError(
+                f"Image pixel count exceeds the configured limit of {max_pixels}."
+            )
+
+        image.verify()
         file.seek(0)
-        
+
+    except (Image.DecompressionBombError, Image.DecompressionBombWarning):
+        raise ValidationError("Image dimensions exceed the safe decoding limit.")
     except Exception as e:
         if isinstance(e, ValidationError):
             raise
-        raise ValidationError(f"Invalid image file: {str(e)}")
+        raise ValidationError("Invalid image file.") from e
 
 
 def strip_exif(image_bytes: bytes) -> bytes:
@@ -92,7 +113,10 @@ def strip_exif(image_bytes: bytes) -> bytes:
         Image bytes without EXIF metadata
     """
     try:
-        image = Image.open(io.BytesIO(image_bytes))
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", Image.DecompressionBombWarning)
+            image = Image.open(io.BytesIO(image_bytes))
+            image.load()
         
         # Create a new image without EXIF data
         data = list(image.getdata())

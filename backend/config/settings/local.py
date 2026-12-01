@@ -1,5 +1,3 @@
 from .base import *
 
-DEBUG = True
-
-ALLOWED_HOSTS = ['127.0.0.1', 'localhost']
+DEBUG = env.bool("DEBUG", default=False)

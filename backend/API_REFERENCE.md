@@ -23,7 +23,7 @@ Public job listing is disabled.
 
 ### POST /api/jobs/
 
-Create a new job with file upload. This is the only response that returns `access_token`; the frontend must store it for status, cancel, and download requests.
+Create a new job with file upload. This is the only response that returns `access_token`; the client must keep it in memory and send it in the `X-Job-Access-Token` header for status, cancel, and download requests. Do not put the token in URLs.
 
 **Request Headers:**
 ```text
@@ -32,10 +32,14 @@ Content-Type: multipart/form-data
 
 **Request Body:**
 ```text
-ai_model_id: 1
+ai_model_slug: pulse-fast-2x
 file: <PNG or JPEG binary>
 parameters_json: {"param1": "value1"} optional
 ```
+
+Use the stable slug to select a model independently of database-specific IDs.
+The legacy `ai_model_id` field remains supported for existing clients; provide
+exactly one of `ai_model_slug` or `ai_model_id`.
 
 **Response:** `201 Created`
 ```json
@@ -43,15 +47,29 @@ parameters_json: {"param1": "value1"} optional
   "id": 1,
   "status": "queued",
   "access_token": "token-from-create-response",
-  "expires_at": "2026-05-08T10:15:00Z",
-  "status_url": "/api/jobs/1/?token=token-from-create-response",
+  "expires_at": "2026-05-08T10:08:00Z",
+  "status_url": "/api/jobs/1/",
   "created_at": "2026-05-08T10:05:00Z"
 }
 ```
 
-### GET /api/jobs/{job_id}/?token={access_token}
+While a job is queued, `expires_at` is its 3-minute queue deadline. Processing
+must start before that deadline. If processing starts in time, the queue
+deadline no longer applies; after successful completion, `expires_at` is reset
+to 10 minutes after `completed_at`.
 
-Get job details. The token is required as a query parameter and comes from the original `POST /api/jobs/` response.
+### GET /api/jobs/{job_id}/
+
+Get job details. The token from the original `POST /api/jobs/` response is required in this header:
+
+```text
+X-Job-Access-Token: token-from-create-response
+```
+
+Access tokens are accepted only in `X-Job-Access-Token`. Tokens in query
+strings are rejected because URLs can be written to browser history, referrer
+data, and server access logs. Missing and invalid tokens return the same
+not-found response as an unknown job ID.
 
 **Response:** `200 OK`
 ```json
@@ -69,23 +87,24 @@ Get job details. The token is required as a query parameter and comes from the o
   "processing_time_ms": 5234,
   "started_at": "2026-05-08T10:05:10Z",
   "completed_at": "2026-05-08T10:05:15Z",
-  "finished_at": null,
-  "expires_at": "2026-05-08T10:15:00Z",
+  "finished_at": "2026-05-08T10:05:15Z",
+  "expires_at": "2026-05-08T10:15:15Z",
   "download_url": "/api/jobs/1/download/",
   "created_at": "2026-05-08T10:05:00Z",
   "updated_at": "2026-05-08T10:05:15Z"
 }
 ```
 
-**Download URL token handling:** `download_url` is intentionally tokenless. Do not expect the GET job-detail response to embed the token. The frontend must append the token it saved from the create response:
+**Download URL token handling:** `download_url` is intentionally tokenless. Do not expect the GET job-detail response to embed the token. Send the token in the `X-Job-Access-Token` request header:
 
 ```text
-GET /api/jobs/1/download/?token=token-from-create-response
+GET /api/jobs/1/download/
+X-Job-Access-Token: token-from-create-response
 ```
 
-### POST /api/jobs/{job_id}/cancel/?token={access_token}
+### POST /api/jobs/{job_id}/cancel/
 
-Cancel a queued or processing job.
+Cancel a queued or processing job. Send the `X-Job-Access-Token` header.
 
 **Response:** `200 OK`
 ```json
@@ -100,9 +119,9 @@ Cancel a queued or processing job.
 }
 ```
 
-### GET /api/jobs/{job_id}/download/?token={access_token}
+### GET /api/jobs/{job_id}/download/
 
-Download the completed output image. The token is required and must be appended by the frontend.
+Download the completed output image. The token is required in the `X-Job-Access-Token` header.
 
 **Response:** `200 OK`
 
@@ -111,40 +130,24 @@ Binary image response with `Content-Disposition: attachment`.
 ## Errors
 
 - `400 Bad Request` - Invalid input, wrong state, or unsupported file type.
-- `403 Forbidden` - Missing or invalid access token.
-- `404 Not Found` - Job or output file not found.
+- `404 Not Found` - Unknown job, missing/invalid token, or output file not found.
 - `405 Method Not Allowed` - Unsupported method, including `GET /api/jobs/`.
 - `410 Gone` - Result expired.
 - `429 Too Many Requests` - Upload rate limit exceeded.
+- `503 Service Unavailable` - Global active-job capacity or Redis admission is unavailable. A `Retry-After` header provides retry guidance.
 
 ## File Upload Constraints
 
 - Max upload size is configured by `MAX_FILE_SIZE`.
+- Total request size, including multipart overhead, is bounded by `MAX_REQUEST_BODY_BYTES`.
 - Allowed types: `image/jpeg`, `image/png`.
 - Anonymous uploads are rate limited by `RATE_LIMIT_UPLOADS`.
-- Upload throttling uses the Django cache backend. Production must use a shared cache such as Redis so counters are shared across Django/Gunicorn workers and containers.
+- A Redis-backed atomic admission limit defaults to six total queued and processing jobs, allowing up to three workers plus a small queue. Capacity is shared across IP addresses and returns `503` rather than accepting unlimited jobs.
+- Status, cancellation, and download endpoints also have configurable per-IP request limits. The default status allowance is high enough for the frontend's 2.5-second polling.
 
-## Production Cache For Rate Limiting
+## Shared Rate Limiting and Admission
 
-`LocMemCache` is only per Python process. In multi-worker production, each Gunicorn worker or container would keep its own throttle counters, so users could exceed the intended upload rate by spreading requests across workers.
-
-Use Redis-backed cache for production:
-
-```python
-CACHES = {
-    "default": {
-        "BACKEND": "django.core.cache.backends.redis.RedisCache",
-        "LOCATION": os.getenv("REDIS_CACHE_URL", "redis://localhost:6379/2"),
-        "KEY_PREFIX": os.getenv("CACHE_KEY_PREFIX", "aghapp"),
-        "TIMEOUT": 300,
-    }
-}
-```
-
-Environment:
-
-```text
-REDIS_CACHE_URL=redis://redis:6379/2
-CACHE_KEY_PREFIX=aghapp
-CACHE_DEFAULT_TIMEOUT=300
-```
+The Docker configuration uses authenticated Redis for shared DRF throttle
+counters and global job reservations. Admission fails closed if Redis or the
+database cannot verify capacity. The global limit is reconciled against
+current database jobs to recover reservations after Redis restarts.

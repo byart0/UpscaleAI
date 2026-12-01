@@ -3,6 +3,27 @@
 import django.db.models.deletion
 import jobs.models
 from django.db import migrations, models
+from django.utils.crypto import get_random_string
+
+
+def populate_access_tokens(apps, schema_editor):
+    Job = apps.get_model("jobs", "Job")
+    used_tokens = set(
+        Job.objects.exclude(access_token__isnull=True)
+        .exclude(access_token="")
+        .values_list("access_token", flat=True)
+    )
+
+    for job in Job.objects.all().only("id", "access_token"):
+        if job.access_token:
+            continue
+
+        token = get_random_string(64)
+        while token in used_tokens:
+            token = get_random_string(64)
+
+        used_tokens.add(token)
+        Job.objects.filter(id=job.id).update(access_token=token)
 
 
 class Migration(migrations.Migration):
@@ -13,6 +34,12 @@ class Migration(migrations.Migration):
 
     operations = [
         migrations.AddField(
+            model_name='job',
+            name='access_token',
+            field=models.CharField(blank=True, editable=False, max_length=64, null=True),
+        ),
+        migrations.RunPython(populate_access_tokens, migrations.RunPython.noop),
+        migrations.AlterField(
             model_name='job',
             name='access_token',
             field=models.CharField(default=jobs.models.generate_access_token, editable=False, max_length=64, unique=True),

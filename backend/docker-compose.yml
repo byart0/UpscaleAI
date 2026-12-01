@@ -1,154 +1,268 @@
-
+name: upscaleai
 
 services:
   db:
     image: postgres:16
-    container_name: aghapp_db
+    container_name: upscaleai_db
     environment:
-      POSTGRES_DB: aghapp_db
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: ${DB_PASSWORD:-1234}
-    ports:
-      - "5432:5432"
+      POSTGRES_DB: ${DB_NAME:?Set DB_NAME in .env}
+      POSTGRES_USER: ${DB_USER:?Set DB_USER in .env}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Set a unique DB_PASSWORD in .env}
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
       interval: 10s
       timeout: 5s
       retries: 5
+    networks:
+      - app-network
+    restart: unless-stopped
 
   redis:
     image: redis:7-alpine
-    container_name: aghapp_redis
-    ports:
-      - "6379:6379"
+    container_name: upscaleai_redis
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set a unique REDIS_PASSWORD in .env}
+    command:
+      - sh
+      - -c
+      - exec redis-server --appendonly yes --requirepass "$$REDIS_PASSWORD" --maxmemory 256mb --maxmemory-policy noeviction
+    volumes:
+      - redis_data:/data
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD-SHELL", "redis-cli --no-auth-warning -a \"$$REDIS_PASSWORD\" ping | grep -q PONG"]
       interval: 10s
       timeout: 5s
       retries: 5
+    networks:
+      - app-network
+    restart: unless-stopped
 
   backend:
+    image: upscaleai-backend:local
     build: .
-    container_name: aghapp_backend
-    command: python manage.py runserver 0.0.0.0:8000
+    container_name: upscaleai_backend
+    command:
+      - gunicorn
+      - config.wsgi:application
+      - --bind=0.0.0.0:8000
+      - --workers=2
+      - --threads=2
+      - --timeout=120
+      - --access-logfile=-
+      - --error-logfile=-
     volumes:
-      - .:/app
       - ./media:/app/media
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     environment:
-      DJANGO_SETTINGS_MODULE: config.settings.local
-      DB_NAME: aghapp_db
-      DB_USER: postgres
-      DB_PASSWORD: ${DB_PASSWORD:-1234}
+      DJANGO_SETTINGS_MODULE: config.settings.base
+      DEBUG: "False"
+      SECRET_KEY: ${SECRET_KEY:?Set a unique SECRET_KEY in .env}
+      ALLOWED_HOSTS: ${ALLOWED_HOSTS:-localhost,127.0.0.1,backend}
+      DB_NAME: ${DB_NAME:?Set DB_NAME in .env}
+      DB_USER: ${DB_USER:?Set DB_USER in .env}
+      DB_PASSWORD: ${DB_PASSWORD:?Set a unique DB_PASSWORD in .env}
       DB_HOST: db
       DB_PORT: 5432
-      REDIS_URL: redis://redis:6379/0
-      GPU_SERVICE_URL: ${GPU_SERVICE_URL:-http://gpu-service:9000}
-      GPU_SERVICE_TIMEOUT: ${GPU_SERVICE_TIMEOUT:-300}
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/0
+      REDIS_CACHE_URL: redis://:${REDIS_PASSWORD}@redis:6379/2
+      CACHE_KEY_PREFIX: ${CACHE_KEY_PREFIX:-upscaleai}
+      CELERY_BROKER_URL: redis://:${REDIS_PASSWORD}@redis:6379/0
+      CELERY_RESULT_BACKEND: redis://:${REDIS_PASSWORD}@redis:6379/1
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
+      CSRF_TRUSTED_ORIGINS: ${CSRF_TRUSTED_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
+      JOB_EXPIRATION_MINUTES: ${JOB_EXPIRATION_MINUTES:-10}
+      JOB_QUEUE_TIMEOUT_SECONDS: ${JOB_QUEUE_TIMEOUT_SECONDS:-180}
+      GLOBAL_ACTIVE_JOB_LIMIT: ${GLOBAL_ACTIVE_JOB_LIMIT:-6}
+      GLOBAL_ADMISSION_UPLOAD_LEASE_SECONDS: ${GLOBAL_ADMISSION_UPLOAD_LEASE_SECONDS:-300}
+      JOB_METADATA_RETENTION_DAYS: ${JOB_METADATA_RETENTION_DAYS:-30}
+      MAX_FILE_SIZE: ${MAX_FILE_SIZE:-5242880}
+      MAX_REQUEST_BODY_BYTES: ${MAX_REQUEST_BODY_BYTES:-5505024}
+      MAX_OUTPUT_IMAGE_SIZE: ${MAX_OUTPUT_IMAGE_SIZE:-52428800}
+      PULSE_MODEL_PATH: ${PULSE_MODEL_PATH:-/app/models/pulse/2x_pulse_fast.onnx}
+      PULSE_MAX_INPUT_RESOLUTION: ${PULSE_MAX_INPUT_RESOLUTION:-512}
+      PULSE_INTRA_OP_NUM_THREADS: ${PULSE_INTRA_OP_NUM_THREADS:-1}
+      PULSE_INTER_OP_NUM_THREADS: ${PULSE_INTER_OP_NUM_THREADS:-1}
+      CELERY_PROCESSING_WORKER_CONCURRENCY: ${CELERY_PROCESSING_WORKER_CONCURRENCY:-3}
+      CELERY_WORKER_PREFETCH_MULTIPLIER: ${CELERY_WORKER_PREFETCH_MULTIPLIER:-1}
+      CELERY_TASK_TIME_LIMIT: ${CELERY_TASK_TIME_LIMIT:-1800}
+      JOB_STALE_PROCESSING_GRACE_SECONDS: ${JOB_STALE_PROCESSING_GRACE_SECONDS:-120}
       LOG_LEVEL: INFO
     depends_on:
       db:
         condition: service_healthy
       redis:
         condition: service_healthy
-
-  celery-worker-default:
-    build: .
-    container_name: aghapp_celery_worker_default
-    command: celery -A config worker --loglevel=info -Q default -c 4 -n default@%h --without-gossip --without-mingle --without-heartbeat
-    volumes:
-      - .:/app
-      - ./media:/app/media
-    environment:
-      DJANGO_SETTINGS_MODULE: config.settings.local
-      DB_NAME: aghapp_db
-      DB_USER: postgres
-      DB_PASSWORD: ${DB_PASSWORD:-1234}
-      DB_HOST: db
-      DB_PORT: 5432
-      REDIS_URL: redis://redis:6379/0
-      GPU_SERVICE_URL: ${GPU_SERVICE_URL:-http://gpu-service:9000}
-      GPU_SERVICE_TIMEOUT: ${GPU_SERVICE_TIMEOUT:-300}
-      LOG_LEVEL: INFO
-    depends_on:
-      db:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health/', timeout=3)"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    networks:
+      - app-network
+      - api-network
+    read_only: true
+    tmpfs:
+      - /tmp:size=128m,mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 64
+    restart: unless-stopped
 
   celery-worker-processing:
+    image: upscaleai-backend:local
     build: .
-    container_name: aghapp_celery_worker_processing
-    command: celery -A config worker --loglevel=info -Q processing -c 2 -n processing@%h --time-limit=1800 --soft-time-limit=1500 --without-gossip --without-mingle --without-heartbeat
+    container_name: upscaleai_celery_worker_processing
+    command: celery -A config worker --loglevel=info -Q processing -c ${CELERY_PROCESSING_WORKER_CONCURRENCY:-3} --prefetch-multiplier=${CELERY_WORKER_PREFETCH_MULTIPLIER:-1} -n processing@%h --time-limit=${CELERY_TASK_TIME_LIMIT:-1800} --soft-time-limit=${CELERY_TASK_SOFT_TIME_LIMIT:-1500} --without-gossip --without-mingle --without-heartbeat
     volumes:
-      - .:/app
       - ./media:/app/media
     environment:
-      DJANGO_SETTINGS_MODULE: config.settings.local
-      DB_NAME: aghapp_db
-      DB_USER: postgres
-      DB_PASSWORD: ${DB_PASSWORD:-1234}
+      DJANGO_SETTINGS_MODULE: config.settings.base
+      DEBUG: "False"
+      SECRET_KEY: ${SECRET_KEY:?Set a unique SECRET_KEY in .env}
+      DB_NAME: ${DB_NAME:?Set DB_NAME in .env}
+      DB_USER: ${DB_USER:?Set DB_USER in .env}
+      DB_PASSWORD: ${DB_PASSWORD:?Set a unique DB_PASSWORD in .env}
       DB_HOST: db
       DB_PORT: 5432
-      REDIS_URL: redis://redis:6379/0
-      GPU_SERVICE_URL: ${GPU_SERVICE_URL:-http://gpu-service:9000}
-      GPU_SERVICE_TIMEOUT: ${GPU_SERVICE_TIMEOUT:-300}
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/0
+      REDIS_CACHE_URL: redis://:${REDIS_PASSWORD}@redis:6379/2
+      CACHE_KEY_PREFIX: ${CACHE_KEY_PREFIX:-upscaleai}
+      CELERY_BROKER_URL: redis://:${REDIS_PASSWORD}@redis:6379/0
+      CELERY_RESULT_BACKEND: redis://:${REDIS_PASSWORD}@redis:6379/1
+      JOB_EXPIRATION_MINUTES: ${JOB_EXPIRATION_MINUTES:-10}
+      JOB_QUEUE_TIMEOUT_SECONDS: ${JOB_QUEUE_TIMEOUT_SECONDS:-180}
+      GLOBAL_ACTIVE_JOB_LIMIT: ${GLOBAL_ACTIVE_JOB_LIMIT:-6}
+      GLOBAL_ADMISSION_UPLOAD_LEASE_SECONDS: ${GLOBAL_ADMISSION_UPLOAD_LEASE_SECONDS:-300}
+      JOB_METADATA_RETENTION_DAYS: ${JOB_METADATA_RETENTION_DAYS:-30}
+      CELERY_TASK_TIME_LIMIT: ${CELERY_TASK_TIME_LIMIT:-1800}
+      CELERY_PROCESSING_WORKER_CONCURRENCY: ${CELERY_PROCESSING_WORKER_CONCURRENCY:-3}
+      CELERY_WORKER_PREFETCH_MULTIPLIER: ${CELERY_WORKER_PREFETCH_MULTIPLIER:-1}
+      JOB_STALE_PROCESSING_GRACE_SECONDS: ${JOB_STALE_PROCESSING_GRACE_SECONDS:-120}
+      PULSE_MODEL_PATH: ${PULSE_MODEL_PATH:-/app/models/pulse/2x_pulse_fast.onnx}
+      PULSE_MAX_INPUT_RESOLUTION: ${PULSE_MAX_INPUT_RESOLUTION:-512}
+      PULSE_INTRA_OP_NUM_THREADS: ${PULSE_INTRA_OP_NUM_THREADS:-1}
+      PULSE_INTER_OP_NUM_THREADS: ${PULSE_INTER_OP_NUM_THREADS:-1}
       LOG_LEVEL: INFO
     depends_on:
       db:
         condition: service_healthy
       redis:
         condition: service_healthy
+    networks:
+      - app-network
+    read_only: true
+    tmpfs:
+      - /tmp:size=128m,mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 128
+    restart: unless-stopped
 
   celery-worker-cleanup:
+    image: upscaleai-backend:local
     build: .
-    container_name: aghapp_celery_worker_cleanup
-    command: celery -A config worker --loglevel=info -Q cleanup -c 1 -n cleanup@%h --without-gossip --without-mingle --without-heartbeat
+    container_name: upscaleai_celery_worker_cleanup
+    command: celery -A config worker --loglevel=info -Q cleanup -c 1 --prefetch-multiplier=1 -n cleanup@%h --without-gossip --without-mingle --without-heartbeat
     volumes:
-      - .:/app
       - ./media:/app/media
     environment:
-      DJANGO_SETTINGS_MODULE: config.settings.local
-      DB_NAME: aghapp_db
-      DB_USER: postgres
-      DB_PASSWORD: ${DB_PASSWORD:-1234}
+      DJANGO_SETTINGS_MODULE: config.settings.base
+      DEBUG: "False"
+      SECRET_KEY: ${SECRET_KEY:?Set a unique SECRET_KEY in .env}
+      DB_NAME: ${DB_NAME:?Set DB_NAME in .env}
+      DB_USER: ${DB_USER:?Set DB_USER in .env}
+      DB_PASSWORD: ${DB_PASSWORD:?Set a unique DB_PASSWORD in .env}
       DB_HOST: db
       DB_PORT: 5432
-      REDIS_URL: redis://redis:6379/0
-      GPU_SERVICE_URL: ${GPU_SERVICE_URL:-http://gpu-service:9000}
-      GPU_SERVICE_TIMEOUT: ${GPU_SERVICE_TIMEOUT:-300}
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/0
+      REDIS_CACHE_URL: redis://:${REDIS_PASSWORD}@redis:6379/2
+      CACHE_KEY_PREFIX: ${CACHE_KEY_PREFIX:-upscaleai}
+      CELERY_BROKER_URL: redis://:${REDIS_PASSWORD}@redis:6379/0
+      CELERY_RESULT_BACKEND: redis://:${REDIS_PASSWORD}@redis:6379/1
+      GLOBAL_ACTIVE_JOB_LIMIT: ${GLOBAL_ACTIVE_JOB_LIMIT:-6}
+      GLOBAL_ADMISSION_UPLOAD_LEASE_SECONDS: ${GLOBAL_ADMISSION_UPLOAD_LEASE_SECONDS:-300}
+      JOB_METADATA_RETENTION_DAYS: ${JOB_METADATA_RETENTION_DAYS:-30}
+      CELERY_TASK_TIME_LIMIT: ${CELERY_TASK_TIME_LIMIT:-1800}
+      JOB_STALE_PROCESSING_GRACE_SECONDS: ${JOB_STALE_PROCESSING_GRACE_SECONDS:-120}
       LOG_LEVEL: INFO
     depends_on:
       db:
         condition: service_healthy
       redis:
         condition: service_healthy
+    networks:
+      - app-network
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 64
+    restart: unless-stopped
 
   celery-beat:
+    image: upscaleai-backend:local
     build: .
-    container_name: aghapp_celery_beat
-    command: celery -A config beat --loglevel=info
-    volumes:
-      - .:/app
+    container_name: upscaleai_celery_beat
+    command: celery -A config beat --loglevel=info --schedule=/tmp/celerybeat-schedule
     environment:
-      DJANGO_SETTINGS_MODULE: config.settings.local
-      DB_NAME: aghapp_db
-      DB_USER: postgres
-      DB_PASSWORD: ${DB_PASSWORD:-1234}
+      DJANGO_SETTINGS_MODULE: config.settings.base
+      DEBUG: "False"
+      SECRET_KEY: ${SECRET_KEY:?Set a unique SECRET_KEY in .env}
+      DB_NAME: ${DB_NAME:?Set DB_NAME in .env}
+      DB_USER: ${DB_USER:?Set DB_USER in .env}
+      DB_PASSWORD: ${DB_PASSWORD:?Set a unique DB_PASSWORD in .env}
       DB_HOST: db
       DB_PORT: 5432
-      REDIS_URL: redis://redis:6379/0
-      GPU_SERVICE_URL: ${GPU_SERVICE_URL:-http://gpu-service:9000}
-      GPU_SERVICE_TIMEOUT: ${GPU_SERVICE_TIMEOUT:-300}
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/0
+      REDIS_CACHE_URL: redis://:${REDIS_PASSWORD}@redis:6379/2
+      CACHE_KEY_PREFIX: ${CACHE_KEY_PREFIX:-upscaleai}
+      CELERY_BROKER_URL: redis://:${REDIS_PASSWORD}@redis:6379/0
+      CELERY_RESULT_BACKEND: redis://:${REDIS_PASSWORD}@redis:6379/1
       LOG_LEVEL: INFO
     depends_on:
       db:
         condition: service_healthy
       redis:
         condition: service_healthy
+    networks:
+      - app-network
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 64
+    restart: unless-stopped
 
 volumes:
   postgres_data:
+    external: true
+    name: upscaleai_postgres_data
+  redis_data:
+    external: true
+    name: upscaleai_redis_data
+
+networks:
+  app-network:
+    name: upscaleai_app-network
+    internal: true
+  api-network:
+    name: upscaleai_api-network
+    driver: bridge

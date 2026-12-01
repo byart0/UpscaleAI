@@ -8,19 +8,20 @@ import logging
 import os
 import time
 import warnings
+from datetime import timedelta
 
 from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 from PIL import Image, UnidentifiedImageError
 
-from .gpu_client import get_gpu_client, GPUServiceError
+from .image_processor import get_image_processor, ImageProcessingError
 from .models import Job, JobFile, JobMetric
 from .validators import get_image_dimensions, calculate_sha256
 
 logger = logging.getLogger(__name__)
 
-ALLOWED_GPU_OUTPUT_FORMATS = {
+ALLOWED_IMAGE_OUTPUT_FORMATS = {
     "JPEG": {
         "extension": ".jpg",
         "mime_type": "image/jpeg",
@@ -39,10 +40,10 @@ def get_positive_int_setting(name, default):
     try:
         value = int(value)
     except (TypeError, ValueError) as exc:
-        raise GPUServiceError(f"{name} must be an integer; got {value!r}") from exc
+        raise ImageProcessingError(f"{name} must be an integer; got {value!r}") from exc
 
     if value < 1:
-        raise GPUServiceError(f"{name} must be greater than or equal to 1; got {value}")
+        raise ImageProcessingError(f"{name} must be greater than or equal to 1; got {value}")
 
     return value
 
@@ -69,7 +70,21 @@ def stop_if_cancelled(job, output_path=None, output_file=None):
     delete_output_path(job, output_path)
     if output_file is not None:
         output_file.delete()
+    mark_cancelled_job_finished(job)
     return cancelled_message(job)
+
+
+def mark_cancelled_job_finished(job):
+    finished_at = timezone.now()
+    Job.objects.filter(
+        id=job.id,
+        status=Job.Status.CANCELLED,
+        finished_at__isnull=True,
+    ).update(
+        finished_at=finished_at,
+        expires_at=finished_at,
+        updated_at=finished_at,
+    )
 
 
 def mark_job_failed(job, error_message):
@@ -80,6 +95,8 @@ def mark_job_failed(job, error_message):
     ).update(
         status=Job.Status.FAILED,
         completed_at=failed_at,
+        finished_at=failed_at,
+        expires_at=failed_at,
         error_message=error_message,
         updated_at=failed_at,
     )
@@ -92,11 +109,11 @@ def mark_job_failed(job, error_message):
     return updated_count
 
 
-def validate_and_clean_gpu_output(enhanced_bytes):
+def validate_and_clean_image_output(enhanced_bytes):
     max_output_size = get_positive_int_setting('MAX_OUTPUT_IMAGE_SIZE', 50 * 1024 * 1024)
     if len(enhanced_bytes) > max_output_size:
-        raise GPUServiceError(
-            f"GPU output too large: {len(enhanced_bytes)} bytes (max: {max_output_size})"
+        raise ImageProcessingError(
+            f"Image output too large: {len(enhanced_bytes)} bytes (max: {max_output_size})"
         )
 
     previous_max_image_pixels = Image.MAX_IMAGE_PIXELS
@@ -107,14 +124,14 @@ def validate_and_clean_gpu_output(enhanced_bytes):
             warnings.simplefilter("error", Image.DecompressionBombWarning)
             with Image.open(io.BytesIO(enhanced_bytes)) as test_image:
                 output_format = test_image.format
-                if output_format not in ALLOWED_GPU_OUTPUT_FORMATS:
-                    raise GPUServiceError(f"Unsupported GPU output format: {output_format or 'unknown'}")
+                if output_format not in ALLOWED_IMAGE_OUTPUT_FORMATS:
+                    raise ImageProcessingError(f"Unsupported image output format: {output_format or 'unknown'}")
                 test_image.verify()
 
             with Image.open(io.BytesIO(enhanced_bytes)) as image:
                 output_format = image.format
-                if output_format not in ALLOWED_GPU_OUTPUT_FORMATS:
-                    raise GPUServiceError(f"Unsupported GPU output format: {output_format or 'unknown'}")
+                if output_format not in ALLOWED_IMAGE_OUTPUT_FORMATS:
+                    raise ImageProcessingError(f"Unsupported image output format: {output_format or 'unknown'}")
 
                 image.load()
                 clean_image = Image.new(image.mode, image.size)
@@ -126,27 +143,27 @@ def validate_and_clean_gpu_output(enhanced_bytes):
                 output = io.BytesIO()
                 clean_image.save(
                     output,
-                    format=ALLOWED_GPU_OUTPUT_FORMATS[output_format]["save_format"],
+                    format=ALLOWED_IMAGE_OUTPUT_FORMATS[output_format]["save_format"],
                     optimize=True,
                 )
                 clean_bytes = output.getvalue()
 
-    except GPUServiceError:
+    except ImageProcessingError:
         raise
     except Image.DecompressionBombError as exc:
-        raise GPUServiceError(f"Invalid GPU output (decompression bomb): {str(exc)}") from exc
+        raise ImageProcessingError(f"Invalid image output (decompression bomb): {str(exc)}") from exc
     except Image.DecompressionBombWarning as exc:
-        raise GPUServiceError(f"Invalid GPU output (decompression bomb): {str(exc)}") from exc
+        raise ImageProcessingError(f"Invalid image output (decompression bomb): {str(exc)}") from exc
     except UnidentifiedImageError as exc:
-        raise GPUServiceError(f"Invalid GPU output (not a valid image): {str(exc)}") from exc
+        raise ImageProcessingError(f"Invalid image output (not a valid image): {str(exc)}") from exc
     except OSError as exc:
-        raise GPUServiceError(f"Invalid GPU output (corrupted image): {str(exc)}") from exc
+        raise ImageProcessingError(f"Invalid image output (corrupted image): {str(exc)}") from exc
     finally:
         Image.MAX_IMAGE_PIXELS = previous_max_image_pixels
 
     if len(clean_bytes) > max_output_size:
-        raise GPUServiceError(
-            f"GPU output too large after metadata stripping: {len(clean_bytes)} bytes "
+        raise ImageProcessingError(
+            f"Image output too large after metadata stripping: {len(clean_bytes)} bytes "
             f"(max: {max_output_size})"
         )
 
@@ -155,7 +172,7 @@ def validate_and_clean_gpu_output(enhanced_bytes):
 
 def process_job(job_id: int):
     """
-    Process a job: validate, send to GPU, save output, create metrics, clean up input.
+    Process a job: validate, process, save output, create metrics, clean up input.
     
     Args:
         job_id: ID of the job to process
@@ -168,31 +185,43 @@ def process_job(job_id: int):
     """
     job = Job.objects.get(id=job_id)
     started_time = time.time()
+    output_path = None
+    output_created = False
 
     try:
-        # CRITICAL: Check job status is QUEUED (not cancelled by user)
+        started_at = timezone.now()
+        with transaction.atomic():
+            started_count = Job.objects.filter(
+                id=job.id,
+                status=Job.Status.QUEUED,
+                expires_at__gt=started_at,
+            ).update(
+                status=Job.Status.PROCESSING,
+                started_at=started_at,
+                finished_at=None,
+                error_message=None,
+                updated_at=started_at,
+            )
+            if not started_count:
+                Job.objects.filter(
+                    id=job.id,
+                    status=Job.Status.QUEUED,
+                    expires_at__lte=started_at,
+                ).update(
+                    status=Job.Status.EXPIRED,
+                    finished_at=started_at,
+                    updated_at=started_at,
+                )
+
         job.refresh_from_db()
-        if job.status == Job.Status.CANCELLED:
-            logger.info(f"Job {job.id} was cancelled before processing started")
-            return f"Job {job.id} was cancelled before processing started."
-        if job.status != Job.Status.QUEUED:
+        if not started_count:
+            if job.status == Job.Status.CANCELLED:
+                logger.info(f"Job {job.id} was cancelled before processing started")
+                return f"Job {job.id} was cancelled before processing started."
             logger.info(
                 f"Job {job.id} skipped because status is {job.status}, not {Job.Status.QUEUED}"
             )
             return f"Job {job.id} is not queued (current: {job.status})."
-
-        # Mark job as processing
-        job.status = Job.Status.PROCESSING
-        job.started_at = timezone.now()
-        job.error_message = None
-        job.save(
-            update_fields=[
-                "status",
-                "started_at",
-                "error_message",
-                "updated_at",
-            ]
-        )
 
         # Validate input file exists
         if not job.input_filename:
@@ -215,18 +244,18 @@ def process_job(job_id: int):
             f"{input_file_size} bytes"
         )
 
-        # Send to GPU service
-        gpu_client = get_gpu_client()
-        enhanced_bytes = gpu_client.send_image_to_gpu(input_path)
+        # Process the image with the configured enhancement model.
+        image_processor = get_image_processor()
+        enhanced_bytes = image_processor.process_image(input_path)
 
-        # A user may cancel while the GPU request is in flight. Do not even
+        # A user may cancel while image processing is in flight. Do not even
         # validate or inspect output bytes once the job is cancelled.
         cancelled_result = stop_if_cancelled(job)
         if cancelled_result:
             return cancelled_result
 
         # Validate, constrain format, and strip metadata before saving.
-        enhanced_bytes, output_format = validate_and_clean_gpu_output(enhanced_bytes)
+        enhanced_bytes, output_format = validate_and_clean_image_output(enhanced_bytes)
 
         # Re-check after validation and before any output file is written.
         cancelled_result = stop_if_cancelled(job)
@@ -236,7 +265,7 @@ def process_job(job_id: int):
         # Prepare output file
         base_name = os.path.basename(job.input_filename)
         name, _ext = os.path.splitext(base_name)
-        ext = ALLOWED_GPU_OUTPUT_FORMATS[output_format]["extension"]
+        ext = ALLOWED_IMAGE_OUTPUT_FORMATS[output_format]["extension"]
 
         output_stored_name = f"{name}_enhanced{ext}"
         output_relative_path = f"outputs/{output_stored_name}"
@@ -244,9 +273,15 @@ def process_job(job_id: int):
 
         os.makedirs(os.path.dirname(output_path), exist_ok=True)
 
-        # Save enhanced output
-        with open(output_path, "wb") as f:
-            f.write(enhanced_bytes)
+        # Create output files exclusively with owner-only permissions.
+        descriptor = os.open(
+            output_path,
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL,
+            0o600,
+        )
+        output_created = True
+        with os.fdopen(descriptor, "wb") as output_file:
+            output_file.write(enhanced_bytes)
 
         # If cancellation landed while writing output, delete the file and stop
         # before creating JobFile or JobMetric records.
@@ -269,7 +304,7 @@ def process_job(job_id: int):
             f"{output_file_size} bytes"
         )
 
-        mime_type = ALLOWED_GPU_OUTPUT_FORMATS[output_format]["mime_type"]
+        mime_type = ALLOWED_IMAGE_OUTPUT_FORMATS[output_format]["mime_type"]
 
         # Calculate processing time
         finished_time = time.time()
@@ -278,8 +313,9 @@ def process_job(job_id: int):
         # CRITICAL: Re-check job status before creating DB output records.
         job.refresh_from_db()
         if job.status == Job.Status.CANCELLED:
-            logger.info(f"Job {job.id} was cancelled during GPU processing")
+            logger.info(f"Job {job.id} was cancelled during image processing")
             delete_output_path(job, output_path)
+            mark_cancelled_job_finished(job)
             return f"Job {job.id} processing completed but job was cancelled."
 
         if job.status != Job.Status.PROCESSING:
@@ -292,7 +328,9 @@ def process_job(job_id: int):
         # Atomically claim completion. If cancellation wins the race before this
         # update, do not create JobFile or JobMetric records.
         completed_at = timezone.now()
-        updated_at = timezone.now()
+        expires_at = completed_at + timedelta(
+            minutes=settings.JOB_EXPIRATION_MINUTES
+        )
         with transaction.atomic():
             completed_count = Job.objects.filter(
                 id=job.id,
@@ -301,8 +339,10 @@ def process_job(job_id: int):
                 output_filename=output_relative_path,
                 status=Job.Status.COMPLETED,
                 completed_at=completed_at,
+                finished_at=completed_at,
+                expires_at=expires_at,
                 processing_time_ms=processing_time_ms,
-                updated_at=updated_at,
+                updated_at=completed_at,
             )
 
             if completed_count:
@@ -316,7 +356,7 @@ def process_job(job_id: int):
                     size_bytes=output_file_size,
                     sha256_hash=output_sha256,
                     is_temporary=True,
-                    expires_at=job.expires_at,
+                    expires_at=expires_at,
                 )
 
                 JobMetric.objects.create(
@@ -340,6 +380,7 @@ def process_job(job_id: int):
             )
             delete_output_path(job, output_path)
             if job.status == Job.Status.CANCELLED:
+                mark_cancelled_job_finished(job)
                 return cancelled_message(job)
             return f"Job {job.id} is not processing (current: {job.status})."
 
@@ -355,16 +396,21 @@ def process_job(job_id: int):
         logger.info(f"Job {job.id} completed successfully in {processing_time_ms}ms")
         return f"Job {job.id} processed successfully."
 
-    except GPUServiceError as e:
-        # GPU service specific error
-        error_message = f"GPU service error: {str(e)}"
-        mark_job_failed(job, error_message)
+    except ImageProcessingError as e:
+        error_message = f"Image processing error: {str(e)}"
+        if output_created:
+            delete_output_path(job, output_path)
+        if not mark_job_failed(job, error_message):
+            mark_cancelled_job_finished(job)
         logger.error(f"Job {job.id} failed: {error_message}", exc_info=True)
         return f"Job {job.id} failed."
 
     except Exception as e:
         # General processing error
         error_message = str(e)
-        mark_job_failed(job, error_message)
+        if output_created:
+            delete_output_path(job, output_path)
+        if not mark_job_failed(job, error_message):
+            mark_cancelled_job_finished(job)
         logger.error(f"Job {job.id} failed: {error_message}", exc_info=True)
         return f"Job {job.id} failed."
