@@ -1,0 +1,34 @@
+# Credentials and local environment files
+.env
+.env.*
+!.env.example
+backend/.env
+backend/.env.*
+!backend/.env.example
+frontend/.env
+frontend/.env.*
+!frontend/.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+*.sqlite3
+.venv/
+venv/
+
+# Local runtime data
+backend/media/
+backend/staticfiles/
+backend/test-media/
+backend/*.log
+backend/celerybeat-schedule
+*.dump
+*.rdb
+*.sql
+*.onnx
+*.log
+
+# Frontend dependencies and build output
+frontend/node_modules/
+frontend/dist/
+frontend/test-media/
