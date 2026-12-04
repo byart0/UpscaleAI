@@ -1,11 +1,14 @@
-export function setupPointerGlow(elements, {
-  matchMedia = (query) => window.matchMedia(query),
-  requestFrame = (callback) => window.requestAnimationFrame(callback),
-  cancelFrame = (frame) => window.cancelAnimationFrame(frame),
-} = {}) {
+export function setupPointerGlow(
+  elements,
+  {
+    matchMedia = (query) => window.matchMedia(query),
+    requestFrame = (callback) => window.requestAnimationFrame(callback),
+    cancelFrame = (frame) => window.cancelAnimationFrame(frame),
+  } = {},
+) {
   if (
-    matchMedia('(prefers-reduced-motion: reduce)').matches
-    || !matchMedia('(pointer: fine)').matches
+    matchMedia('(prefers-reduced-motion: reduce)').matches ||
+    !matchMedia('(pointer: fine)').matches
   ) {
     return () => {};
   }

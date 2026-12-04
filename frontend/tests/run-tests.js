@@ -39,9 +39,17 @@ function pngHeader(width = 10, height = 10) {
 
 function jpegHeader(width = 10, height = 10) {
   return new Uint8Array([
-    0xff, 0xd8, 0xff, 0xc0, 0x00, 0x07, 0x08,
-    (height >> 8) & 0xff, height & 0xff,
-    (width >> 8) & 0xff, width & 0xff,
+    0xff,
+    0xd8,
+    0xff,
+    0xc0,
+    0x00,
+    0x07,
+    0x08,
+    (height >> 8) & 0xff,
+    height & 0xff,
+    (width >> 8) & 0xff,
+    width & 0xff,
   ]);
 }
 
@@ -183,10 +191,7 @@ test('runtime API URLs stay within the CSP origin allowlist', async () => {
   const originalWindow = globalThis.window;
   try {
     globalThis.window = { LUMOSAI_API_BASE_URL: 'http://attacker.example' };
-    await assert.rejects(
-      import(`../src/config.js?insecure=${Date.now()}`),
-      /local Docker API/,
-    );
+    await assert.rejects(import(`../src/config.js?insecure=${Date.now()}`), /local Docker API/);
     globalThis.window = {
       LUMOSAI_API_BASE_URL: 'https://app.example.com/api',
       location: { origin: 'https://app.example.com' },
@@ -197,10 +202,7 @@ test('runtime API URLs stay within the CSP origin allowlist', async () => {
       LUMOSAI_API_BASE_URL: 'https://api.example.com',
       location: { origin: 'https://app.example.com' },
     };
-    await assert.rejects(
-      import(`../src/config.js?cross-origin=${Date.now()}`),
-      /local Docker API/,
-    );
+    await assert.rejects(import(`../src/config.js?cross-origin=${Date.now()}`), /local Docker API/);
     globalThis.window = { LUMOSAI_API_BASE_URL: 'https://user:pass@example.com' };
     await assert.rejects(
       import(`../src/config.js?credentials=${Date.now()}`),
@@ -251,13 +253,16 @@ test('pointer glow is animation-frame throttled and stays within its surface', (
 test('pointer glow is disabled for touch-only or reduced-motion environments', () => {
   let attached = false;
   const element = {
-    addEventListener: () => { attached = true; },
+    addEventListener: () => {
+      attached = true;
+    },
   };
   const preferences = { finePointer: false, reducedMotion: false };
   const matchMedia = (query) => ({
-    matches: query === '(prefers-reduced-motion: reduce)'
-      ? preferences.reducedMotion
-      : preferences.finePointer,
+    matches:
+      query === '(prefers-reduced-motion: reduce)'
+        ? preferences.reducedMotion
+        : preferences.finePointer,
   });
   setupPointerGlow([element], {
     matchMedia,
@@ -273,7 +278,10 @@ test('pointer glow is disabled for touch-only or reduced-motion environments', (
 
 test('accepts supported JPEG and PNG file basics and rejects unsupported formats', () => {
   assert.equal(validateFileBasics(fileStub({ name: 'photo.png' })).valid, true);
-  assert.equal(validateFileBasics(fileStub({ name: 'photo.jpeg', type: 'image/jpeg' })).valid, true);
+  assert.equal(
+    validateFileBasics(fileStub({ name: 'photo.jpeg', type: 'image/jpeg' })).valid,
+    true,
+  );
   assert.equal(validateFileBasics(fileStub({ name: 'photo.jpg', type: 'image/jpeg' })).valid, true);
   assert.equal(validateFileBasics(fileStub({ name: 'photo.gif', type: 'image/gif' })).valid, false);
   assert.equal(validateFileBasics(fileStub({ name: 'photo.png', type: 'image/gif' })).valid, false);
@@ -290,9 +298,11 @@ test('rejects files larger than 5 MB and formats byte counts', () => {
 
 test('accepts input dimensions exactly at the 512-pixel per-side limit', async () => {
   await withMockedObjectUrl(async () => {
-    const result = await validateImageFile(fileStub({
-      data: pngHeader(512, 512),
-    }));
+    const result = await validateImageFile(
+      fileStub({
+        data: pngHeader(512, 512),
+      }),
+    );
     assert.equal(result.valid, true);
     assert.deepEqual(
       { width: result.dimensions.width, height: result.dimensions.height },
@@ -304,9 +314,11 @@ test('accepts input dimensions exactly at the 512-pixel per-side limit', async (
 
 test('rejects an image exceeding either 512-pixel side and releases its preview URL', async () => {
   await withMockedObjectUrl(async (revoked) => {
-    const result = await validateImageFile(fileStub({
-      data: pngHeader(512, 513),
-    }));
+    const result = await validateImageFile(
+      fileStub({
+        data: pngHeader(512, 513),
+      }),
+    );
     assert.equal(result.valid, false);
     assert.match(result.message, /Maximum dimensions are 512 x 512/);
     assert.deepEqual(revoked, []);
@@ -315,11 +327,13 @@ test('rejects an image exceeding either 512-pixel side and releases its preview 
 
 test('parses JPEG dimensions from the header without decoding the image', async () => {
   await withMockedObjectUrl(async () => {
-    const result = await validateImageFile(fileStub({
-      name: 'photo.jpg',
-      type: 'image/jpeg',
-      data: jpegHeader(256, 128),
-    }));
+    const result = await validateImageFile(
+      fileStub({
+        name: 'photo.jpg',
+        type: 'image/jpeg',
+        data: jpegHeader(256, 128),
+      }),
+    );
     assert.equal(result.valid, true);
     assert.deepEqual(
       { width: result.dimensions.width, height: result.dimensions.height },
@@ -330,9 +344,11 @@ test('parses JPEG dimensions from the header without decoding the image', async 
 
 test('rejects an image with invalid magic bytes before creating a preview URL', async () => {
   await withMockedObjectUrl(async (revoked) => {
-    const result = await validateImageFile(fileStub({
-      data: new Uint8Array([0x00, 0x01, 0x02]),
-    }));
+    const result = await validateImageFile(
+      fileStub({
+        data: new Uint8Array([0x00, 0x01, 0x02]),
+      }),
+    );
     assert.equal(result.valid, false);
     assert.match(result.message, /not a valid PNG/);
     assert.deepEqual(revoked, []);
@@ -408,10 +424,7 @@ test('job access tokens are sent in headers, never in status or cancel URLs', as
     await cancelJob(8, 'private-token');
     assert.deepEqual(
       requests.map(({ url }) => url),
-      [
-        'http://localhost:8000/api/jobs/8/',
-        'http://localhost:8000/api/jobs/8/cancel/',
-      ],
+      ['http://localhost:8000/api/jobs/8/', 'http://localhost:8000/api/jobs/8/cancel/'],
     );
     for (const { options } of requests) {
       assert.equal(options.headers['X-Job-Access-Token'], 'private-token');
@@ -424,10 +437,14 @@ test('job access tokens are sent in headers, never in status or cancel URLs', as
 
 test('DRF field validation errors are converted into actionable text with status preserved', async () => {
   const originalFetch = globalThis.fetch;
-  globalThis.fetch = async () => jsonResponse({
-    file: ['Image dimensions 512x513 exceed the PULSE processing limit.'],
-    ai_model_slug: ['Invalid or unavailable AI model.'],
-  }, 400);
+  globalThis.fetch = async () =>
+    jsonResponse(
+      {
+        file: ['Image dimensions 512x513 exceed the PULSE processing limit.'],
+        ai_model_slug: ['Invalid or unavailable AI model.'],
+      },
+      400,
+    );
   try {
     await assert.rejects(
       createJob({ file: new Blob(['image'], { type: 'image/png' }) }),
@@ -486,15 +503,12 @@ test('server errors are replaced with a non-sensitive message', async () => {
     text: async () => '<html>private path C:\\secret\\traceback</html>',
   });
   try {
-    await assert.rejects(
-      getJobDetail(8, 'private-token'),
-      (error) => {
-        assert.equal(error.status, 500);
-        assert.equal(error.message, 'The service is temporarily unavailable. Please try again.');
-        assert.doesNotMatch(error.message, /secret|traceback/);
-        return true;
-      },
-    );
+    await assert.rejects(getJobDetail(8, 'private-token'), (error) => {
+      assert.equal(error.status, 500);
+      assert.equal(error.message, 'The service is temporarily unavailable. Please try again.');
+      assert.doesNotMatch(error.message, /secret|traceback/);
+      return true;
+    });
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -506,7 +520,8 @@ test('result downloads reject oversized and content-type-spoofed bodies', async 
     ok: true,
     status: 200,
     headers: {
-      get: (name) => name.toLowerCase() === 'content-type' ? 'image/png' : String(60 * 1024 * 1024),
+      get: (name) =>
+        name.toLowerCase() === 'content-type' ? 'image/png' : String(60 * 1024 * 1024),
     },
     blob: async () => new Blob([pngHeader()], { type: 'image/png' }),
   });
@@ -533,18 +548,19 @@ test('result downloads reject oversized and content-type-spoofed bodies', async 
 
 test('expired result responses remain distinguishable for recovery UI', async () => {
   const originalFetch = globalThis.fetch;
-  globalThis.fetch = async () => jsonResponse({
-    error: 'This result has expired. Please upload the image again.',
-  }, 410);
-  try {
-    await assert.rejects(
-      fetchJobImage('/api/jobs/42/download/', 'download-token'),
-      (error) => {
-        assert.equal(error.status, 410);
-        assert.match(error.message, /expired/);
-        return true;
+  globalThis.fetch = async () =>
+    jsonResponse(
+      {
+        error: 'This result has expired. Please upload the image again.',
       },
+      410,
     );
+  try {
+    await assert.rejects(fetchJobImage('/api/jobs/42/download/', 'download-token'), (error) => {
+      assert.equal(error.status, 410);
+      assert.match(error.message, /expired/);
+      return true;
+    });
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -595,7 +611,9 @@ test('polling stops after its retry budget and allows a manual recovery retry', 
     },
     onStatus: () => {},
     onRetry: () => {},
-    onExhausted: () => { exhausted += 1; },
+    onExhausted: () => {
+      exhausted += 1;
+    },
     onFatal: (error) => assert.fail(error.message),
     isTerminal: (job) => job.status === 'cancelled',
     retryDelaysMs: [10, 20],
@@ -619,11 +637,15 @@ test('non-retryable job polling errors stop immediately', async () => {
   const fakeTimers = createFakeTimers();
   let fatalStatus = null;
   const poller = createJobPoller({
-    fetchStatus: async () => { throw new ApiError('Job not found', { status: 404 }); },
+    fetchStatus: async () => {
+      throw new ApiError('Job not found', { status: 404 });
+    },
     onStatus: () => {},
     onRetry: () => assert.fail('404 should not be retried'),
     onExhausted: () => assert.fail('404 should not exhaust transient retries'),
-    onFatal: (error) => { fatalStatus = error.status; },
+    onFatal: (error) => {
+      fatalStatus = error.status;
+    },
     isTerminal: () => false,
     setTimer: fakeTimers.setTimer,
     clearTimer: fakeTimers.clearTimer,

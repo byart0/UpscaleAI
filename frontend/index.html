@@ -1,20 +1,20 @@
 <!doctype html>
 <html lang="en">
   <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="theme-color" content="#09080d">
-    <meta name="referrer" content="no-referrer">
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#09080d" />
+    <meta name="referrer" content="no-referrer" />
     <meta
       http-equiv="Content-Security-Policy"
       content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self' http://localhost:8000 http://127.0.0.1:8000; font-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'"
-    >
+    />
     <meta
       name="description"
       content="Upscale your photos with UpscaleAI. A simple, secure way to bring out more detail in every image."
-    >
+    />
     <title>UpscaleAI — AI Photo Upscaler</title>
-    <link rel="stylesheet" href="/src/styles.css">
+    <link rel="stylesheet" href="/src/styles.css" />
   </head>
   <body>
     <a class="skip-link" href="#main-content">Skip to content</a>
@@ -39,7 +39,9 @@
           <a class="button button-primary hero-cta" href="#upload">
             Upscale a photo <span aria-hidden="true">→</span>
           </a>
-          <p class="hero-note">CPU-powered AI <span aria-hidden="true">·</span> Automatic file cleanup</p>
+          <p class="hero-note">
+            CPU-powered AI <span aria-hidden="true">·</span> Automatic file cleanup
+          </p>
         </div>
       </section>
 
@@ -61,37 +63,78 @@
                 accept="image/jpeg,image/png,.jpg,.jpeg,.png"
                 aria-label="Choose or drop an image"
                 aria-describedby="upload-help"
-              >
+              />
               <div class="upload-icon" aria-hidden="true">
                 <svg viewBox="0 0 48 48" fill="none">
-                  <path d="M24 32V9m0 0-8 8m8-8 8 8" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-                  <path d="M9 29v8a3 3 0 0 0 3 3h24a3 3 0 0 0 3-3v-8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+                  <path
+                    d="M24 32V9m0 0-8 8m8-8 8 8"
+                    stroke="currentColor"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                  <path
+                    d="M9 29v8a3 3 0 0 0 3 3h24a3 3 0 0 0 3-3v-8"
+                    stroke="currentColor"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                  />
                 </svg>
               </div>
               <p class="drop-title">Drop your image here</p>
               <p class="drop-copy">or <span>browse files</span> to get started</p>
               <div class="upload-help" id="upload-help"></div>
               <div class="selected-preview-shell">
-                <img id="selected-preview" alt="Selected image preview" hidden>
-                <div id="preview-placeholder" class="preview-placeholder" aria-hidden="true">Image preview</div>
+                <img id="selected-preview" alt="Selected image preview" hidden />
+                <div id="preview-placeholder" class="preview-placeholder" aria-hidden="true">
+                  Image preview
+                </div>
               </div>
               <p id="file-summary" class="file-summary" hidden></p>
             </label>
 
-            <p class="validation-message" id="validation-message" role="status" aria-live="polite"></p>
-            <button class="button button-primary submit-button" id="submit-button" type="submit" disabled>
+            <p
+              class="validation-message"
+              id="validation-message"
+              role="status"
+              aria-live="polite"
+            ></p>
+            <button
+              class="button button-primary submit-button"
+              id="submit-button"
+              type="submit"
+              disabled
+            >
               Upscale image <span aria-hidden="true">→</span>
             </button>
             <p class="privacy-note">
               <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
-                <rect x="4" y="8" width="12" height="9" rx="2" stroke="currentColor" stroke-width="1.5"/>
-                <path d="M7 8V5.8a3 3 0 0 1 6 0V8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+                <rect
+                  x="4"
+                  y="8"
+                  width="12"
+                  height="9"
+                  rx="2"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                />
+                <path
+                  d="M7 8V5.8a3 3 0 0 1 6 0V8"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                  stroke-linecap="round"
+                />
               </svg>
               Private by design. Files are automatically cleaned up.
             </p>
           </form>
 
-          <div class="state-panel workspace-aside" id="state-panel" aria-live="polite" aria-atomic="false"></div>
+          <div
+            class="state-panel workspace-aside"
+            id="state-panel"
+            aria-live="polite"
+            aria-atomic="false"
+          ></div>
         </div>
 
         <p class="dimension-guidance" data-upload-dimensions></p>
@@ -134,22 +177,36 @@
           </a>
           <p class="footer-description">AI-powered 2× image upscaling.</p>
           <p class="footer-copyright">
-            © 2026 UpscaleAI. All rights reserved. This copyright notice applies to the UpscaleAI application, not the third-party AI model or its weights.
+            © 2026 UpscaleAI. All rights reserved. This copyright notice applies to the UpscaleAI
+            application, not the third-party AI model or its weights.
           </p>
         </div>
         <div class="footer-model">
           <h2 class="footer-heading">Model attribution</h2>
           <p>
             Powered by PULSE Fast 2× · Model by Philip Hofmann and contributors ·
-            <a href="https://huggingface.co/Phips/PULSE/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">MIT License</a>.
+            <a
+              href="https://huggingface.co/Phips/PULSE/blob/main/LICENSE"
+              target="_blank"
+              rel="noopener noreferrer"
+              >MIT License</a
+            >.
           </p>
-          <a class="footer-model-link" href="https://huggingface.co/Phips/PULSE" target="_blank" rel="noopener noreferrer">
+          <a
+            class="footer-model-link"
+            href="https://huggingface.co/Phips/PULSE"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
             View Phips/PULSE on Hugging Face <span aria-hidden="true">↗</span>
           </a>
         </div>
         <div class="footer-privacy">
           <h2 class="footer-heading">Image retention</h2>
-          <p>Uploaded and processed images are automatically deleted after the configured retention period (10 minutes by default).</p>
+          <p>
+            Uploaded and processed images are automatically deleted after the configured retention
+            period (10 minutes by default).
+          </p>
         </div>
       </div>
       <div class="footer-bottom">

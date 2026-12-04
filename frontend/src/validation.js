@@ -7,8 +7,7 @@ export const ALLOWED_MIME_TYPES = ['image/jpeg', 'image/png'];
 const MAX_IMAGE_HEADER_BYTES = 256 * 1024;
 const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 const JPEG_START_OF_FRAME_MARKERS = new Set([
-  0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7,
-  0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf,
+  0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf,
 ]);
 
 export function formatBytes(bytes) {
@@ -40,9 +39,9 @@ export function validateFileBasics(file) {
 
 function parsePngDimensions(bytes) {
   if (
-    bytes.length < 24
-    || !PNG_SIGNATURE.every((byte, index) => bytes[index] === byte)
-    || String.fromCharCode(...bytes.slice(12, 16)) !== 'IHDR'
+    bytes.length < 24 ||
+    !PNG_SIGNATURE.every((byte, index) => bytes[index] === byte) ||
+    String.fromCharCode(...bytes.slice(12, 16)) !== 'IHDR'
   ) {
     throw new Error('The selected file is not a valid PNG image.');
   }
@@ -93,11 +92,12 @@ export async function readImageDimensions(file) {
   const header = new Uint8Array(
     await file.slice(0, Math.min(file.size, MAX_IMAGE_HEADER_BYTES)).arrayBuffer(),
   );
-  const dimensions = file.type === 'image/png'
-    ? parsePngDimensions(header)
-    : file.type === 'image/jpeg'
-      ? parseJpegDimensions(header)
-      : null;
+  const dimensions =
+    file.type === 'image/png'
+      ? parsePngDimensions(header)
+      : file.type === 'image/jpeg'
+        ? parseJpegDimensions(header)
+        : null;
 
   if (!dimensions || dimensions.width < 1 || dimensions.height < 1) {
     throw new Error('The selected file could not be verified as a supported image.');

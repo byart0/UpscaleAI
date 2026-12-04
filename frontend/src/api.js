@@ -1,8 +1,4 @@
-import {
-  API_BASE_URL,
-  DEFAULT_AI_MODEL_SLUG,
-  MAX_RESULT_SIZE_BYTES,
-} from './config.js';
+import { API_BASE_URL, DEFAULT_AI_MODEL_SLUG, MAX_RESULT_SIZE_BYTES } from './config.js';
 
 const API_TIMEOUT_MS = 15_000;
 const UPLOAD_TIMEOUT_MS = 120_000;
@@ -91,7 +87,7 @@ async function responsePayload(response) {
   if (!text) return {};
   try {
     return JSON.parse(text);
-  } catch (_error) {
+  } catch {
     return { error: 'The server returned an invalid response.' };
   }
 }
@@ -113,18 +109,14 @@ async function parseJsonResponse(response) {
   const text = await responseText(response, ERROR_BODY_MAX_BYTES);
   try {
     return text ? JSON.parse(text) : {};
-  } catch (_error) {
+  } catch {
     throw new ApiError('The server returned an invalid response.', {
       status: response.status,
     });
   }
 }
 
-export async function createJob({
-  file,
-  aiModelSlug = DEFAULT_AI_MODEL_SLUG,
-  parameters = {},
-}) {
+export async function createJob({ file, aiModelSlug = DEFAULT_AI_MODEL_SLUG, parameters = {} }) {
   const formData = new FormData();
   formData.append('ai_model_slug', aiModelSlug);
   formData.append('file', file);
@@ -132,10 +124,14 @@ export async function createJob({
     formData.append('parameters_json', JSON.stringify(parameters));
   }
 
-  const response = await fetchWithTimeout(apiUrl('/api/jobs/'), {
-    method: 'POST',
-    body: formData,
-  }, UPLOAD_TIMEOUT_MS);
+  const response = await fetchWithTimeout(
+    apiUrl('/api/jobs/'),
+    {
+      method: 'POST',
+      body: formData,
+    },
+    UPLOAD_TIMEOUT_MS,
+  );
 
   return parseJsonResponse(response);
 }
@@ -165,9 +161,13 @@ export function buildDownloadUrl(downloadUrl) {
 }
 
 export async function fetchJobImage(downloadUrl, token) {
-  const response = await fetchWithTimeout(buildDownloadUrl(downloadUrl), {
-    headers: jobTokenHeaders(token),
-  }, 30_000);
+  const response = await fetchWithTimeout(
+    buildDownloadUrl(downloadUrl),
+    {
+      headers: jobTokenHeaders(token),
+    },
+    30_000,
+  );
   if (!response.ok) {
     if (response.status >= 500) {
       throw new ApiError('The result image is temporarily unavailable.', {
@@ -224,19 +224,21 @@ export async function fetchJobImage(downloadUrl, token) {
   }
 
   const signature = new Uint8Array(await blob.slice(0, 8).arrayBuffer());
-  const isPng = signature.length >= 8
-    && signature[0] === 0x89
-    && signature[1] === 0x50
-    && signature[2] === 0x4e
-    && signature[3] === 0x47
-    && signature[4] === 0x0d
-    && signature[5] === 0x0a
-    && signature[6] === 0x1a
-    && signature[7] === 0x0a;
-  const isJpeg = signature.length >= 3
-    && signature[0] === 0xff
-    && signature[1] === 0xd8
-    && signature[2] === 0xff;
+  const isPng =
+    signature.length >= 8 &&
+    signature[0] === 0x89 &&
+    signature[1] === 0x50 &&
+    signature[2] === 0x4e &&
+    signature[3] === 0x47 &&
+    signature[4] === 0x0d &&
+    signature[5] === 0x0a &&
+    signature[6] === 0x1a &&
+    signature[7] === 0x0a;
+  const isJpeg =
+    signature.length >= 3 &&
+    signature[0] === 0xff &&
+    signature[1] === 0xd8 &&
+    signature[2] === 0xff;
   if ((normalizedType === 'image/png' && !isPng) || (normalizedType === 'image/jpeg' && !isJpeg)) {
     throw new ApiError('The server returned an invalid image result.', {
       status: response.status,

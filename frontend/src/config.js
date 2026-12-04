@@ -5,33 +5,29 @@ const configuredApiBaseUrl =
   globalThis.document?.querySelector('meta[name="aquaai-api-base"]')?.content ||
   'http://localhost:8000';
 
-const LOCAL_API_ORIGINS = new Set([
-  'http://localhost:8000',
-  'http://127.0.0.1:8000',
-]);
+const LOCAL_API_ORIGINS = new Set(['http://localhost:8000', 'http://127.0.0.1:8000']);
 
 function normalizeApiBaseUrl(value) {
   let url;
   try {
     url = new URL(value);
-  } catch (_error) {
-    throw new Error('The configured API URL is invalid.');
+  } catch (error) {
+    throw new Error('The configured API URL is invalid.', { cause: error });
   }
 
   const isSameOriginHttps =
-    url.protocol === 'https:'
-    && url.origin === globalThis.window?.location?.origin;
+    url.protocol === 'https:' && url.origin === globalThis.window?.location?.origin;
   const isLocalApi = LOCAL_API_ORIGINS.has(url.origin);
   if (
-    (!isSameOriginHttps && !isLocalApi)
-    || url.username
-    || url.password
-    || url.search
-    || url.hash
+    (!isSameOriginHttps && !isLocalApi) ||
+    url.username ||
+    url.password ||
+    url.search ||
+    url.hash
   ) {
     throw new Error(
-      'The API URL must use this origin over HTTPS or the local Docker API, '
-      + 'and cannot include credentials or query data.',
+      'The API URL must use this origin over HTTPS or the local Docker API, ' +
+        'and cannot include credentials or query data.',
     );
   }
 
@@ -47,9 +43,7 @@ function runtimePositiveInteger(windowKeys, metaNames, fallback, maximum) {
       .map((name) => globalThis.document?.querySelector(`meta[name="${name}"]`)?.content)
       .find(Boolean);
   const value = Number(rawValue);
-  return Number.isSafeInteger(value) && value > 0 && value <= maximum
-    ? value
-    : fallback;
+  return Number.isSafeInteger(value) && value > 0 && value <= maximum ? value : fallback;
 }
 
 export const DEFAULT_AI_MODEL_SLUG =

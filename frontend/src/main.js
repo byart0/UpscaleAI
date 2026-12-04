@@ -118,7 +118,11 @@ function renderIdle() {
   setPanelContent(
     createTextElement('p', 'state-kicker', 'YOUR RESULT'),
     createTextElement('p', 'state-title', 'Your photo will appear here.'),
-    createTextElement('p', 'state-copy', 'Choose an image to get started. Your job status and download will show in this panel.'),
+    createTextElement(
+      'p',
+      'state-copy',
+      'Choose an image to get started. Your job status and download will show in this panel.',
+    ),
   );
 }
 
@@ -126,12 +130,10 @@ function updateUploadConstraints() {
   const uploadHelp = document.querySelector('#upload-help');
   const dimensionGuidance = document.querySelector('[data-upload-dimensions]');
   if (uploadHelp) {
-    uploadHelp.textContent =
-      `JPG, JPEG or PNG / Maximum ${formatBytes(MAX_FILE_SIZE_BYTES)} / ${MAX_DIMENSION_PX} px per side`;
+    uploadHelp.textContent = `JPG, JPEG or PNG / Maximum ${formatBytes(MAX_FILE_SIZE_BYTES)} / ${MAX_DIMENSION_PX} px per side`;
   }
   if (dimensionGuidance) {
-    dimensionGuidance.textContent =
-      `Maximum image dimensions: ${MAX_DIMENSION_PX} x ${MAX_DIMENSION_PX}`;
+    dimensionGuidance.textContent = `Maximum image dimensions: ${MAX_DIMENSION_PX} x ${MAX_DIMENSION_PX}`;
   }
 }
 
@@ -150,23 +152,25 @@ function renderProcessing(job) {
   ];
 
   if (canCancel) {
-    children.push(createActionButton('Cancel job', async (event) => {
-      event.currentTarget.disabled = true;
-      event.currentTarget.textContent = 'Cancelling...';
-      resetPolling();
-      try {
-        const response = await cancelJob(state.currentJob.id, state.accessToken);
-        if (response.job) {
-          state.currentJob = response.job;
-          await renderJob(response.job);
-        } else {
-          refreshJob();
+    children.push(
+      createActionButton('Cancel job', async (event) => {
+        event.currentTarget.disabled = true;
+        event.currentTarget.textContent = 'Cancelling...';
+        resetPolling();
+        try {
+          const response = await cancelJob(state.currentJob.id, state.accessToken);
+          if (response.job) {
+            state.currentJob = response.job;
+            await renderJob(response.job);
+          } else {
+            refreshJob();
+          }
+        } catch (error) {
+          appendPanelNotice(`Cancellation failed: ${error.message}`);
+          jobPoller.start();
         }
-      } catch (error) {
-        appendPanelNotice(`Cancellation failed: ${error.message}`);
-        jobPoller.start();
-      }
-    }));
+      }),
+    );
   }
   setPanelContent(...children);
 }
@@ -181,13 +185,14 @@ function appendPanelNotice(message) {
 }
 
 function renderResultUnavailable(error, job) {
-  const message = error.status === 410
-    ? 'This result has expired. Upload the image again to create a new result.'
-    : error.status === 404
-      ? 'The result image could not be found. Upload the image again to create a new result.'
-      : error.status === 403
-        ? 'Access to this result was denied. Start a new job to continue.'
-        : error.message || 'The result image could not be loaded.';
+  const message =
+    error.status === 410
+      ? 'This result has expired. Upload the image again to create a new result.'
+      : error.status === 404
+        ? 'The result image could not be found. Upload the image again to create a new result.'
+        : error.status === 403
+          ? 'Access to this result was denied. Start a new job to continue.'
+          : error.message || 'The result image could not be loaded.';
   const children = [
     createTextElement('p', 'state-title', 'Result unavailable'),
     createTextElement('p', 'state-copy', message),
@@ -244,7 +249,11 @@ async function renderCompleted(job) {
     ];
     if (job.output_width && job.output_height) {
       children.push(
-        createTextElement('p', 'state-copy', `Output size: ${job.output_width} x ${job.output_height} px`),
+        createTextElement(
+          'p',
+          'state-copy',
+          `Output size: ${job.output_width} x ${job.output_height} px`,
+        ),
       );
     }
     children.push(actions);
@@ -290,11 +299,12 @@ function renderPollingError(error) {
     return;
   }
 
-  const message = error.status === 403
-    ? 'Access to this job was denied. The saved access token may no longer be valid.'
-    : error.status === 404
-      ? 'This job could not be found. It may have expired or been removed.'
-      : error.message || 'The job status could not be retrieved.';
+  const message =
+    error.status === 403
+      ? 'Access to this job was denied. The saved access token may no longer be valid.'
+      : error.status === 404
+        ? 'This job could not be found. It may have expired or been removed.'
+        : error.message || 'The job status could not be retrieved.';
   renderError(message);
 }
 
@@ -416,7 +426,10 @@ const handleFile = createFileSelectionHandler({
 function selectNewFile(file) {
   const activeJob = state.currentJob && !COMPLETE_STATES.includes(state.currentJob.status);
   if (state.uploading || activeJob) {
-    setValidation('Wait for the current job to finish or cancel it before choosing another image.', 'error');
+    setValidation(
+      'Wait for the current job to finish or cancel it before choosing another image.',
+      'error',
+    );
     return;
   }
   handleFile(file);
@@ -429,7 +442,9 @@ jobPoller = createJobPoller({
     await renderJob(job);
   },
   onRetry: (_error, attempt, total, delay) => {
-    appendPanelNotice(`Connection interrupted. Retrying status check ${attempt} of ${total} in ${Math.ceil(delay / 1000)} seconds.`);
+    appendPanelNotice(
+      `Connection interrupted. Retrying status check ${attempt} of ${total} in ${Math.ceil(delay / 1000)} seconds.`,
+    );
   },
   onExhausted: renderPollingRecovery,
   onFatal: renderPollingError,
@@ -445,11 +460,7 @@ window.addEventListener('pagehide', (event) => {
 });
 
 window.addEventListener('pageshow', (event) => {
-  if (
-    event.persisted
-    && state.currentJob
-    && !COMPLETE_STATES.includes(state.currentJob.status)
-  ) {
+  if (event.persisted && state.currentJob && !COMPLETE_STATES.includes(state.currentJob.status)) {
     jobPoller.start();
   }
 });

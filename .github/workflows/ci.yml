@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   frontend:
-    name: Frontend Tests and Build
+    name: Frontend Lint, Tests and Build
     runs-on: ubuntu-24.04
 
     defaults:
@@ -32,6 +32,12 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+
+      - name: Lint frontend
+        run: npm run lint
+
+      - name: Check frontend formatting
+        run: npm run format:check
 
       - name: Run frontend tests
         run: npm test
