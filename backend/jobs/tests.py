@@ -1,3 +1,4 @@
+import hashlib
 import io
 import os
 import tempfile
@@ -235,7 +236,14 @@ class JobsTestCase(TestCase):
 
 class PulseImageProcessorTests(SimpleTestCase):
     def setUp(self):
-        self.model_path = settings.BASE_DIR / "models" / "pulse" / "2x_pulse_fast.onnx"
+        self.model_temp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.model_temp_dir.cleanup)
+        self.model_path = os.path.join(self.model_temp_dir.name, "model.onnx")
+        model_contents = b"mock ONNX model fixture"
+        with open(self.model_path, "wb") as model_file:
+            model_file.write(model_contents)
+        self.model_checksum = hashlib.sha256(model_contents).hexdigest()
+
         self.input_path = tempfile.NamedTemporaryFile(suffix=".png", delete=False).name
         with open(self.input_path, "wb") as input_file:
             input_file.write(image_bytes(size=(2, 1), color=(255, 128, 0)))
@@ -270,8 +278,9 @@ class PulseImageProcessorTests(SimpleTestCase):
             intra_op_num_threads=1,
             inter_op_num_threads=1,
         )
-        output = processor.process_image(self.input_path)
-        processor._load_session()
+        with patch("jobs.image_processor.MODEL_SHA256", self.model_checksum):
+            output = processor.process_image(self.input_path)
+            processor._load_session()
 
         self.assertEqual(options.intra_op_num_threads, 1)
         self.assertEqual(options.inter_op_num_threads, 1)
@@ -311,7 +320,10 @@ class PulseImageProcessorTests(SimpleTestCase):
 
         processor = ImageProcessor(model_path=self.model_path)
 
-        with self.assertRaisesRegex(ImageProcessingError, "expected \\(1, 3, 2, 4\\)"):
+        with (
+            patch("jobs.image_processor.MODEL_SHA256", self.model_checksum),
+            self.assertRaisesRegex(ImageProcessingError, "expected \\(1, 3, 2, 4\\)"),
+        ):
             processor.process_image(self.input_path)
 
     def test_rejects_images_exceeding_configured_resolution_before_inference(self):
@@ -323,7 +335,8 @@ class PulseImageProcessorTests(SimpleTestCase):
             processor.process_image(self.input_path)
 
     def test_missing_and_corrupted_model_files_fail_explicitly(self):
-        processor = ImageProcessor(model_path=self.model_path.with_name("missing.onnx"))
+        missing_model_path = os.path.join(self.model_temp_dir.name, "missing.onnx")
+        processor = ImageProcessor(model_path=missing_model_path)
         with self.assertRaisesRegex(ImageProcessingError, "model file was not found"):
             processor._load_session()
 
@@ -1299,7 +1312,12 @@ class PulseUploadTaskDownloadTests(JobsTestCase):
             is_public=True,
         )
 
-    def test_upload_celery_task_and_token_protected_download(self):
+    @patch("jobs.services.get_image_processor")
+    def test_upload_celery_task_and_token_protected_download(self, get_image_processor):
+        get_image_processor.return_value.process_image.return_value = image_bytes(
+            size=(20, 20)
+        )
+
         with (
             patch("jobs.views.ensure_broker_reachable"),
             patch("jobs.views.process_job_task.apply_async") as dispatch,
@@ -1320,12 +1338,21 @@ class PulseUploadTaskDownloadTests(JobsTestCase):
 
         job = Job.objects.get(id=job_id)
         self.assertEqual(job.status, Job.Status.COMPLETED)
+        get_image_processor.return_value.process_image.assert_called_once()
 
         status_response = self.client.get(
             f"/api/jobs/{job_id}/",
             HTTP_X_JOB_ACCESS_TOKEN=token,
         )
         self.assertEqual(status_response.status_code, status.HTTP_200_OK)
+
+        unauthorized_download_response = self.client.get(
+            f"/api/jobs/{job_id}/download/",
+            HTTP_X_JOB_ACCESS_TOKEN="incorrect-token",
+        )
+        self.assertEqual(
+            unauthorized_download_response.status_code, status.HTTP_404_NOT_FOUND
+        )
 
         download_response = self.client.get(
             f"/api/jobs/{job_id}/download/",
