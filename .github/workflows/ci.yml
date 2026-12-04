@@ -38,3 +38,71 @@ jobs:
 
       - name: Build frontend
         run: npm run build
+  backend:
+    name: Backend Lint and PostgreSQL Tests
+    runs-on: ubuntu-24.04
+
+    defaults:
+      run:
+        working-directory: backend
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: upscaleai_ci
+          POSTGRES_USER: ci_user
+          POSTGRES_PASSWORD: ci-only-database-password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ci_user -d upscaleai_ci"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      SECRET_KEY: "ci-only-django-secret-key-not-for-production-1234567890"
+      DEBUG: "True"
+      DB_NAME: "upscaleai_ci"
+      DB_USER: "ci_user"
+      DB_PASSWORD: "ci-only-database-password"
+      DB_HOST: "127.0.0.1"
+      DB_PORT: "5432"
+      REDIS_URL: "redis://127.0.0.1:6379/0"
+      REDIS_CACHE_URL: "redis://127.0.0.1:6379/2"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install -r requirements.txt
+          python -m pip install ruff
+
+      - name: Check Python lint
+        run: python -m ruff check .
+
+      - name: Check Python formatting
+        run: python -m ruff format --check .
+
+      - name: Run Django tests on PostgreSQL
+        run: python manage.py test jobs --settings=config.settings.test --verbosity 1
