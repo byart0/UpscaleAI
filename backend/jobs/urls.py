@@ -1,5 +1,6 @@
 from django.urls import path
-from .views import health_check, jobs_collection, job_detail, cancel_job, download_job
+
+from .views import cancel_job, download_job, health_check, job_detail, jobs_collection
 
 urlpatterns = [
     path("health/", health_check, name="health_check"),

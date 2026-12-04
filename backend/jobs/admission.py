@@ -4,10 +4,9 @@ from functools import lru_cache
 
 import redis
 from django.conf import settings
-from django.db.utils import DatabaseError
 from django.db.models import Q
+from django.db.utils import DatabaseError
 from django.utils import timezone
-
 
 RESERVATION_KEY_SUFFIX = ":job-admission:reservations"
 
@@ -99,7 +98,10 @@ def _job_reservations(now):
         + settings.JOB_STALE_PROCESSING_GRACE_SECONDS
     )
     jobs = Job.objects.filter(
-        Q(status=Job.Status.QUEUED, created_at__gte=now - timedelta(seconds=upload_lease))
+        Q(
+            status=Job.Status.QUEUED,
+            created_at__gte=now - timedelta(seconds=upload_lease),
+        )
         | Q(status=Job.Status.PROCESSING, started_at__gt=stale_before)
         | Q(
             status=Job.Status.CANCELLED,
@@ -181,7 +183,9 @@ def bind_upload_reservation(reservation_id, job_id):
             f"job:{job_id}",
         )
     except redis.RedisError as exc:
-        raise AdmissionUnavailable("Job capacity reservation could not be saved.") from exc
+        raise AdmissionUnavailable(
+            "Job capacity reservation could not be saved."
+        ) from exc
     if not bound:
         raise AdmissionUnavailable("Job capacity reservation expired before dispatch.")
 
@@ -199,7 +203,9 @@ def extend_job_reservation(job_id, lease_seconds):
             )
         )
     except redis.RedisError as exc:
-        raise AdmissionUnavailable("Job capacity reservation could not be extended.") from exc
+        raise AdmissionUnavailable(
+            "Job capacity reservation could not be extended."
+        ) from exc
 
 
 def ensure_job_reservation(job_id, lease_seconds):
@@ -217,7 +223,9 @@ def ensure_job_reservation(job_id, lease_seconds):
             )
         )
     except redis.RedisError as exc:
-        raise AdmissionUnavailable("Job capacity reservation could not be verified.") from exc
+        raise AdmissionUnavailable(
+            "Job capacity reservation could not be verified."
+        ) from exc
 
 
 def release_reservation(reservation_id):
@@ -226,7 +234,9 @@ def release_reservation(reservation_id):
     try:
         admission_client().zrem(reservation_key(), reservation_id)
     except redis.RedisError as exc:
-        raise AdmissionUnavailable("Job capacity reservation could not be released.") from exc
+        raise AdmissionUnavailable(
+            "Job capacity reservation could not be released."
+        ) from exc
 
 
 def release_job_reservation(job_id):
@@ -237,7 +247,9 @@ def active_reservations():
     try:
         return admission_client().zrange(reservation_key(), 0, -1, withscores=True)
     except redis.RedisError as exc:
-        raise AdmissionUnavailable("Job capacity reservations could not be read.") from exc
+        raise AdmissionUnavailable(
+            "Job capacity reservations could not be read."
+        ) from exc
 
 
 def remove_expired_reservations(now=None):
@@ -249,7 +261,9 @@ def remove_expired_reservations(now=None):
             now.timestamp(),
         )
     except redis.RedisError as exc:
-        raise AdmissionUnavailable("Expired job reservations could not be removed.") from exc
+        raise AdmissionUnavailable(
+            "Expired job reservations could not be removed."
+        ) from exc
 
 
 def reconcile_job_reservations(now=None):
@@ -319,11 +333,18 @@ def reconcile_job_reservations(now=None):
             if job.started_at is None:
                 # The broker may still contain this cancelled queued message.
                 continue
-            if job.finished_at is None and job.completed_at and job.completed_at <= stale_before:
+            if (
+                job.finished_at is None
+                and job.completed_at
+                and job.completed_at <= stale_before
+            ):
                 release_ids.append(member)
             elif job.finished_at is not None:
                 release_ids.append(member)
-        elif job.status in (Job.Status.EXPIRED, Job.Status.FAILED) and job.started_at is None:
+        elif (
+            job.status in (Job.Status.EXPIRED, Job.Status.FAILED)
+            and job.started_at is None
+        ):
             # A dispatch failure or queue expiration may still have a message
             # in Redis. Keep the reservation until it is consumed or expires.
             continue
@@ -334,7 +355,9 @@ def reconcile_job_reservations(now=None):
         try:
             admission_client().zrem(reservation_key(), *release_ids)
         except redis.RedisError as exc:
-            raise AdmissionUnavailable("Terminal job reservations could not be released.") from exc
+            raise AdmissionUnavailable(
+                "Terminal job reservations could not be released."
+            ) from exc
 
     return {
         "expired_reservations": expired_count,

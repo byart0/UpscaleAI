@@ -8,10 +8,9 @@ import os
 import warnings
 from typing import Tuple
 
-from PIL import Image
 from django.conf import settings
 from django.core.exceptions import ValidationError
-
+from PIL import Image
 
 ALLOWED_MIME_TYPES = ["image/jpeg", "image/png"]
 ALLOWED_EXTENSIONS = [".jpg", ".jpeg", ".png"]
@@ -20,31 +19,33 @@ ALLOWED_EXTENSIONS = [".jpg", ".jpeg", ".png"]
 def validate_uploaded_image(file) -> None:
     """
     Validate an uploaded image file comprehensively.
-    
+
     Checks:
     - File size
     - MIME type
     - File extension
     - Real image validation with Pillow
     - Max resolution
-    
+
     Args:
         file: Django UploadedFile object
-        
+
     Raises:
         ValidationError: If any validation fails
     """
     # Check file size
     max_file_size = getattr(settings, "MAX_FILE_SIZE", 5 * 1024 * 1024)
     if file.size > max_file_size:
-        raise ValidationError(f"File too large. Max {max_file_size // (1024 * 1024)}MB allowed.")
-    
+        raise ValidationError(
+            f"File too large. Max {max_file_size // (1024 * 1024)}MB allowed."
+        )
+
     # Check MIME type
     if file.content_type not in ALLOWED_MIME_TYPES:
         raise ValidationError(
             f"Invalid MIME type. Allowed: {', '.join(ALLOWED_MIME_TYPES)}"
         )
-    
+
     # Check file extension
     _, ext = os.path.splitext(file.name)
     if ext.lower() not in ALLOWED_EXTENSIONS:
@@ -66,7 +67,11 @@ def validate_uploaded_image(file) -> None:
             "PNG": ("image/png", {".png"}),
         }
         expected = expected_content_types.get(image_format)
-        if expected is None or file.content_type != expected[0] or ext.lower() not in expected[1]:
+        if (
+            expected is None
+            or file.content_type != expected[0]
+            or ext.lower() not in expected[1]
+        ):
             raise ValidationError("Image content does not match its declared type.")
 
         max_resolution = getattr(settings, "MAX_RESOLUTION", 8192)
@@ -103,12 +108,12 @@ def validate_uploaded_image(file) -> None:
 def strip_exif(image_bytes: bytes) -> bytes:
     """
     Remove EXIF metadata from image bytes.
-    
+
     Opens the image, removes all metadata, and returns clean image bytes.
-    
+
     Args:
         image_bytes: Raw image bytes
-        
+
     Returns:
         Image bytes without EXIF metadata
     """
@@ -117,18 +122,18 @@ def strip_exif(image_bytes: bytes) -> bytes:
             warnings.simplefilter("error", Image.DecompressionBombWarning)
             image = Image.open(io.BytesIO(image_bytes))
             image.load()
-        
+
         # Create a new image without EXIF data
         data = list(image.getdata())
         image_without_exif = Image.new(image.mode, image.size)
         image_without_exif.putdata(data)
-        
+
         # Save to bytes
         output = io.BytesIO()
         image_format = image.format or "PNG"
         image_without_exif.save(output, format=image_format, optimize=True)
         output.seek(0)
-        
+
         return output.getvalue()
     except Exception as e:
         raise ValueError(f"Failed to strip EXIF metadata: {str(e)}")
@@ -137,32 +142,32 @@ def strip_exif(image_bytes: bytes) -> bytes:
 def calculate_sha256(file_path: str) -> str:
     """
     Calculate SHA256 hash of a file.
-    
+
     Args:
         file_path: Absolute path to the file
-        
+
     Returns:
         Hexadecimal SHA256 hash
     """
     sha256_hash = hashlib.sha256()
-    
+
     with open(file_path, "rb") as f:
         for chunk in iter(lambda: f.read(8192), b""):
             sha256_hash.update(chunk)
-    
+
     return sha256_hash.hexdigest()
 
 
 def get_image_dimensions(file_path: str) -> Tuple[int, int]:
     """
     Get image dimensions (width, height).
-    
+
     Args:
         file_path: Absolute path to the image file
-        
+
     Returns:
         Tuple of (width, height)
-        
+
     Raises:
         ValueError: If file is not a valid image
     """

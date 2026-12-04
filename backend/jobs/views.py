@@ -10,11 +10,10 @@ from urllib.parse import urlparse
 
 import redis
 from django.conf import settings
-from django.core.cache import cache
-from django.http import FileResponse
 from django.core.exceptions import RequestDataTooBig
-from django.utils.http import content_disposition_header
+from django.http import FileResponse
 from django.utils import timezone
+from django.utils.http import content_disposition_header
 from rest_framework import status
 from rest_framework.decorators import api_view, throttle_classes
 from rest_framework.exceptions import APIException
@@ -27,7 +26,7 @@ from .admission import (
     reserve_upload_capacity,
 )
 from .models import Job, JobFile
-from .serializers import JobCreateSerializer, JobCreateResponseSerializer, JobSerializer
+from .serializers import JobCreateResponseSerializer, JobCreateSerializer, JobSerializer
 from .services import mark_job_failed
 from .tasks import process_job_task
 
@@ -75,11 +74,11 @@ def verify_access_token(job, token):
     """
     Verify that the provided token matches the job's access token.
     Uses constant-time comparison to prevent timing attacks.
-    
+
     Args:
         job: Job instance
         token: Access token from request
-        
+
     Returns:
         True if token is valid, False otherwise
     """
@@ -100,7 +99,8 @@ def health_check(request):
 
 class UploadThrottle(AnonRateThrottle):
     """Atomically rate limit uploads across application processes."""
-    scope = 'upload'
+
+    scope = "upload"
 
     @staticmethod
     def _cache_key_for_ident(ident):
@@ -263,7 +263,9 @@ def jobs_collection(request):
     finally:
         if not keep_reservation:
             try:
-                release_reservation(f"job:{job.id}" if job is not None else reservation_id)
+                release_reservation(
+                    f"job:{job.id}" if job is not None else reservation_id
+                )
             except AdmissionUnavailable:
                 logger.exception("Failed to release upload admission reservation")
 
@@ -352,9 +354,7 @@ def download_job(request, job_id):
         )
 
     # Get output file
-    output_file = job.files.filter(
-        file_type=JobFile.FileType.OUTPUT
-    ).first()
+    output_file = job.files.filter(file_type=JobFile.FileType.OUTPUT).first()
 
     if not output_file or not output_file.storage_path:
         return Response(

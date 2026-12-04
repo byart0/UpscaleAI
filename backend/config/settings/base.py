@@ -9,12 +9,12 @@ https://docs.djangoproject.com/en/5.2/topics/settings/
 For the full list of settings and their values, see
 https://docs.djangoproject.com/en/5.2/ref/settings/
 """
+
 import os
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
 import environ
-
 from corsheaders.defaults import default_headers
 from django.core.exceptions import ImproperlyConfigured
 
@@ -22,7 +22,7 @@ from django.core.exceptions import ImproperlyConfigured
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 
 env = environ.Env()
-environ.Env.read_env(BASE_DIR / '.env')
+environ.Env.read_env(BASE_DIR / ".env")
 
 
 def int_env(name, default, *, min_value=None):
@@ -45,12 +45,13 @@ def int_env(name, default, *, min_value=None):
 
     return value
 
+
 # Quick-start development settings - unsuitable for production
 # See https://docs.djangoproject.com/en/5.2/howto/deployment/checklist/
 
 # SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = env('SECRET_KEY')
-DEBUG = env.bool('DEBUG', default=False)
+SECRET_KEY = env("SECRET_KEY")
+DEBUG = env.bool("DEBUG", default=False)
 
 # SECURITY WARNING: don't run with debug turned on in production!
 
@@ -61,50 +62,48 @@ ALLOWED_HOSTS = env.list("ALLOWED_HOSTS", default=["127.0.0.1", "localhost"])
 # Application definition
 
 INSTALLED_APPS = [
-    'django.contrib.admin',
-    'django.contrib.auth',
-    'django.contrib.contenttypes',
-    'django.contrib.sessions',
-    'django.contrib.messages',
-    'django.contrib.staticfiles',
-    
-
-    'corsheaders',
-    'rest_framework',
-    'jobs',
+    "django.contrib.admin",
+    "django.contrib.auth",
+    "django.contrib.contenttypes",
+    "django.contrib.sessions",
+    "django.contrib.messages",
+    "django.contrib.staticfiles",
+    "corsheaders",
+    "rest_framework",
+    "jobs",
 ]
 
 
 MIDDLEWARE = [
-    'django.middleware.security.SecurityMiddleware',
-    'django.contrib.sessions.middleware.SessionMiddleware',
-    'corsheaders.middleware.CorsMiddleware',
-    'django.middleware.common.CommonMiddleware',
-    'jobs.middleware.ApiJsonExceptionMiddleware',
-    'django.middleware.csrf.CsrfViewMiddleware',
-    'django.contrib.auth.middleware.AuthenticationMiddleware',
-    'django.contrib.messages.middleware.MessageMiddleware',
-    'django.middleware.clickjacking.XFrameOptionsMiddleware',
+    "django.middleware.security.SecurityMiddleware",
+    "django.contrib.sessions.middleware.SessionMiddleware",
+    "corsheaders.middleware.CorsMiddleware",
+    "django.middleware.common.CommonMiddleware",
+    "jobs.middleware.ApiJsonExceptionMiddleware",
+    "django.middleware.csrf.CsrfViewMiddleware",
+    "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "django.contrib.messages.middleware.MessageMiddleware",
+    "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
 
-ROOT_URLCONF = 'config.urls'
+ROOT_URLCONF = "config.urls"
 
 TEMPLATES = [
     {
-        'BACKEND': 'django.template.backends.django.DjangoTemplates',
-        'DIRS': [],
-        'APP_DIRS': True,
-        'OPTIONS': {
-            'context_processors': [
-                'django.template.context_processors.request',
-                'django.contrib.auth.context_processors.auth',
-                'django.contrib.messages.context_processors.messages',
+        "BACKEND": "django.template.backends.django.DjangoTemplates",
+        "DIRS": [],
+        "APP_DIRS": True,
+        "OPTIONS": {
+            "context_processors": [
+                "django.template.context_processors.request",
+                "django.contrib.auth.context_processors.auth",
+                "django.contrib.messages.context_processors.messages",
             ],
         },
     },
 ]
 
-WSGI_APPLICATION = 'config.wsgi.application'
+WSGI_APPLICATION = "config.wsgi.application"
 
 
 # Database
@@ -119,7 +118,6 @@ DATABASES = {
         "HOST": env("DB_HOST"),
         "PORT": env("DB_PORT"),
     }
-
 }
 
 
@@ -128,16 +126,16 @@ DATABASES = {
 
 AUTH_PASSWORD_VALIDATORS = [
     {
-        'NAME': 'django.contrib.auth.password_validation.UserAttributeSimilarityValidator',
+        "NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator",
     },
     {
-        'NAME': 'django.contrib.auth.password_validation.MinimumLengthValidator',
+        "NAME": "django.contrib.auth.password_validation.MinimumLengthValidator",
     },
     {
-        'NAME': 'django.contrib.auth.password_validation.CommonPasswordValidator',
+        "NAME": "django.contrib.auth.password_validation.CommonPasswordValidator",
     },
     {
-        'NAME': 'django.contrib.auth.password_validation.NumericPasswordValidator',
+        "NAME": "django.contrib.auth.password_validation.NumericPasswordValidator",
     },
 ]
 
@@ -145,9 +143,9 @@ AUTH_PASSWORD_VALIDATORS = [
 # Internationalization
 # https://docs.djangoproject.com/en/5.2/topics/i18n/
 
-LANGUAGE_CODE = 'en-us'
+LANGUAGE_CODE = "en-us"
 
-TIME_ZONE = 'UTC'
+TIME_ZONE = "UTC"
 
 USE_I18N = True
 
@@ -157,42 +155,42 @@ USE_TZ = True
 # Static files (CSS, JavaScript, Images)
 # https://docs.djangoproject.com/en/5.2/howto/static-files/
 
-STATIC_URL = 'static/'
+STATIC_URL = "static/"
 
 # Default primary key field type
 # https://docs.djangoproject.com/en/5.2/ref/settings/#default-auto-field
 
-DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
+DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 # REST Framework Configuration
 REST_FRAMEWORK = {
-    'DEFAULT_RENDERER_CLASSES': [
-        'rest_framework.renderers.JSONRenderer',
+    "DEFAULT_RENDERER_CLASSES": [
+        "rest_framework.renderers.JSONRenderer",
     ],
-    'EXCEPTION_HANDLER': 'jobs.exception_handlers.api_exception_handler',
-    'DEFAULT_THROTTLE_RATES': {
-        'upload': os.getenv('RATE_LIMIT_UPLOADS', '10/hour'),
-        'job_status': os.getenv("RATE_LIMIT_JOB_STATUS", "120/minute"),
-        'job_cancel': os.getenv("RATE_LIMIT_JOB_CANCEL", "10/hour"),
-        'job_download': os.getenv("RATE_LIMIT_JOB_DOWNLOAD", "30/minute"),
+    "EXCEPTION_HANDLER": "jobs.exception_handlers.api_exception_handler",
+    "DEFAULT_THROTTLE_RATES": {
+        "upload": os.getenv("RATE_LIMIT_UPLOADS", "10/hour"),
+        "job_status": os.getenv("RATE_LIMIT_JOB_STATUS", "120/minute"),
+        "job_cancel": os.getenv("RATE_LIMIT_JOB_CANCEL", "10/hour"),
+        "job_download": os.getenv("RATE_LIMIT_JOB_DOWNLOAD", "30/minute"),
     },
     "NUM_PROXIES": 0,
 }
 
 # CRITICAL: File upload size limits
-MAX_FILE_SIZE = int_env('MAX_FILE_SIZE', 5 * 1024 * 1024, min_value=1)
+MAX_FILE_SIZE = int_env("MAX_FILE_SIZE", 5 * 1024 * 1024, min_value=1)
 DATA_UPLOAD_MAX_MEMORY_SIZE = int_env(
-    'DATA_UPLOAD_MAX_MEMORY_SIZE',
+    "DATA_UPLOAD_MAX_MEMORY_SIZE",
     MAX_FILE_SIZE + 256 * 1024,
     min_value=1,
 )
 FILE_UPLOAD_MAX_MEMORY_SIZE = int_env(
-    'FILE_UPLOAD_MAX_MEMORY_SIZE',
+    "FILE_UPLOAD_MAX_MEMORY_SIZE",
     min(MAX_FILE_SIZE, 1024 * 1024),
     min_value=1,
 )
 DATA_UPLOAD_MAX_NUMBER_FIELDS = int_env(
-    'DATA_UPLOAD_MAX_NUMBER_FIELDS',
+    "DATA_UPLOAD_MAX_NUMBER_FIELDS",
     20,
     min_value=1,
 )
@@ -208,8 +206,8 @@ FILE_UPLOAD_HANDLERS = [
 ]
 
 # CRITICAL: Image validation limits
-MAX_IMAGE_PIXELS = int_env('MAX_IMAGE_PIXELS', 20000 * 20000, min_value=1)
-MAX_RESOLUTION = int_env('MAX_RESOLUTION', 8192, min_value=1)
+MAX_IMAGE_PIXELS = int_env("MAX_IMAGE_PIXELS", 20000 * 20000, min_value=1)
+MAX_RESOLUTION = int_env("MAX_RESOLUTION", 8192, min_value=1)
 
 # PULSE Fast 2x runs on CPU and rejects larger inputs instead of resizing them.
 PULSE_MODEL_PATH = Path(
@@ -235,11 +233,11 @@ PULSE_INTER_OP_NUM_THREADS = int_env(
 )
 
 # CRITICAL: Processed image output size limit
-MAX_OUTPUT_IMAGE_SIZE = int_env('MAX_OUTPUT_IMAGE_SIZE', 50 * 1024 * 1024, min_value=1)
+MAX_OUTPUT_IMAGE_SIZE = int_env("MAX_OUTPUT_IMAGE_SIZE", 50 * 1024 * 1024, min_value=1)
 
 # File retention / job expiration
-JOB_EXPIRATION_MINUTES = int_env('JOB_EXPIRATION_MINUTES', 10, min_value=1)
-JOB_QUEUE_TIMEOUT_SECONDS = int_env('JOB_QUEUE_TIMEOUT_SECONDS', 180, min_value=1)
+JOB_EXPIRATION_MINUTES = int_env("JOB_EXPIRATION_MINUTES", 10, min_value=1)
+JOB_QUEUE_TIMEOUT_SECONDS = int_env("JOB_QUEUE_TIMEOUT_SECONDS", 180, min_value=1)
 GLOBAL_ACTIVE_JOB_LIMIT = int_env("GLOBAL_ACTIVE_JOB_LIMIT", 6, min_value=1)
 GLOBAL_ADMISSION_UPLOAD_LEASE_SECONDS = int_env(
     "GLOBAL_ADMISSION_UPLOAD_LEASE_SECONDS",
@@ -262,8 +260,8 @@ JOB_STALE_PROCESSING_GRACE_SECONDS = int_env(
     min_value=1,
 )
 
-MEDIA_URL = '/media/'
-MEDIA_ROOT = BASE_DIR / 'media'
+MEDIA_URL = "/media/"
+MEDIA_ROOT = BASE_DIR / "media"
 
 # Celery Configuration
 REDIS_URL = env("REDIS_URL", default="redis://localhost:6379/0")
@@ -272,7 +270,9 @@ CELERY_BROKER_URL = env("CELERY_BROKER_URL", default=REDIS_URL)
 
 def redis_database_url(url, database):
     parts = urlsplit(url)
-    return urlunsplit((parts.scheme, parts.netloc, f"/{database}", parts.query, parts.fragment))
+    return urlunsplit(
+        (parts.scheme, parts.netloc, f"/{database}", parts.query, parts.fragment)
+    )
 
 
 CELERY_RESULT_BACKEND = env(
@@ -291,11 +291,19 @@ CELERY_PROCESSING_WORKER_CONCURRENCY = int_env(
     min_value=1,
 )
 CELERY_TASK_TRACK_STARTED = True
-CELERY_TASK_TIME_LIMIT = int_env('CELERY_TASK_TIME_LIMIT', 30 * 60, min_value=1)
-CELERY_TASK_SOFT_TIME_LIMIT = int_env('CELERY_TASK_SOFT_TIME_LIMIT', 25 * 60, min_value=1)
-CELERY_WORKER_PREFETCH_MULTIPLIER = int_env('CELERY_WORKER_PREFETCH_MULTIPLIER', 1, min_value=1)
-CELERY_WORKER_MAX_TASKS_PER_CHILD = int_env('CELERY_WORKER_MAX_TASKS_PER_CHILD', 1000, min_value=1)
-CELERY_BROKER_CONNECTION_TIMEOUT = int_env('CELERY_BROKER_CONNECTION_TIMEOUT', 2, min_value=1)
+CELERY_TASK_TIME_LIMIT = int_env("CELERY_TASK_TIME_LIMIT", 30 * 60, min_value=1)
+CELERY_TASK_SOFT_TIME_LIMIT = int_env(
+    "CELERY_TASK_SOFT_TIME_LIMIT", 25 * 60, min_value=1
+)
+CELERY_WORKER_PREFETCH_MULTIPLIER = int_env(
+    "CELERY_WORKER_PREFETCH_MULTIPLIER", 1, min_value=1
+)
+CELERY_WORKER_MAX_TASKS_PER_CHILD = int_env(
+    "CELERY_WORKER_MAX_TASKS_PER_CHILD", 1000, min_value=1
+)
+CELERY_BROKER_CONNECTION_TIMEOUT = int_env(
+    "CELERY_BROKER_CONNECTION_TIMEOUT", 2, min_value=1
+)
 CELERY_BROKER_TRANSPORT_OPTIONS = {
     "socket_connect_timeout": CELERY_BROKER_CONNECTION_TIMEOUT,
     "socket_timeout": CELERY_BROKER_CONNECTION_TIMEOUT,
@@ -304,9 +312,11 @@ CELERY_BROKER_TRANSPORT_OPTIONS = {
 # Shared cache for DRF throttling. LocMemCache is not safe for production
 # rate limits because every process/container keeps separate counters.
 REDIS_CACHE_URL = env(
-    'REDIS_CACHE_URL',
+    "REDIS_CACHE_URL",
     default=redis_database_url(REDIS_URL, 2),
 )
+
+
 def validate_production_secrets():
     if len(SECRET_KEY) < 50 or SECRET_KEY.lower().startswith(
         ("replace-with-", "your-secret", "django-insecure")
@@ -316,9 +326,8 @@ def validate_production_secrets():
         )
 
     database_password = DATABASES["default"]["PASSWORD"]
-    if (
-        len(database_password) < 16
-        or database_password.lower().startswith(("replace-with-", "change-me", "password"))
+    if len(database_password) < 16 or database_password.lower().startswith(
+        ("replace-with-", "change-me", "password")
     ):
         raise ImproperlyConfigured(
             "Production DB_PASSWORD must be a unique value of at least 16 characters."
@@ -390,26 +399,26 @@ LOGGING = {
 
 # CORS Configuration
 CORS_ALLOWED_ORIGINS = env.list(
-    'CORS_ALLOWED_ORIGINS',
+    "CORS_ALLOWED_ORIGINS",
     default=[
-        'http://localhost:3000',
-        'http://127.0.0.1:3000',
-        'http://localhost:5173',
-        'http://127.0.0.1:5173',
-    ]
+        "http://localhost:3000",
+        "http://127.0.0.1:3000",
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+    ],
 )
 CORS_ALLOW_HEADERS = (*default_headers, "x-job-access-token")
 CORS_ALLOW_CREDENTIALS = False
 
 # CSRF Configuration
 CSRF_TRUSTED_ORIGINS = env.list(
-    'CSRF_TRUSTED_ORIGINS',
+    "CSRF_TRUSTED_ORIGINS",
     default=[
-        'http://localhost:3000',
-        'http://127.0.0.1:3000',
-        'http://localhost:5173',
-        'http://127.0.0.1:5173',
-    ]
+        "http://localhost:3000",
+        "http://127.0.0.1:3000",
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+    ],
 )
 
 # Security headers. Trust forwarded HTTPS only when an explicitly trusted
@@ -426,4 +435,4 @@ if not DEBUG:
     SECURE_REFERRER_POLICY = "same-origin"
     SECURE_CROSS_ORIGIN_OPENER_POLICY = "same-origin"
     if env.bool("TRUSTED_PROXY_SSL_HEADER", default=False):
-        SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+        SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")

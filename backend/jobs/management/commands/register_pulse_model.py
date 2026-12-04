@@ -3,7 +3,6 @@ from django.db import transaction
 
 from jobs.models import AIModel
 
-
 PULSE_MODEL_SLUG = "pulse-fast-2x"
 PULSE_MODEL_DEFAULTS = {
     "name": "PULSE Fast 2x",

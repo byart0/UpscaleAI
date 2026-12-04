@@ -15,9 +15,9 @@ from django.db import transaction
 from django.utils import timezone
 from PIL import Image, UnidentifiedImageError
 
-from .image_processor import get_image_processor, ImageProcessingError
+from .image_processor import ImageProcessingError, get_image_processor
 from .models import Job, JobFile, JobMetric
-from .validators import get_image_dimensions, calculate_sha256
+from .validators import calculate_sha256, get_image_dimensions
 
 logger = logging.getLogger(__name__)
 
@@ -43,7 +43,9 @@ def get_positive_int_setting(name, default):
         raise ImageProcessingError(f"{name} must be an integer; got {value!r}") from exc
 
     if value < 1:
-        raise ImageProcessingError(f"{name} must be greater than or equal to 1; got {value}")
+        raise ImageProcessingError(
+            f"{name} must be greater than or equal to 1; got {value}"
+        )
 
     return value
 
@@ -110,14 +112,16 @@ def mark_job_failed(job, error_message):
 
 
 def validate_and_clean_image_output(enhanced_bytes):
-    max_output_size = get_positive_int_setting('MAX_OUTPUT_IMAGE_SIZE', 50 * 1024 * 1024)
+    max_output_size = get_positive_int_setting(
+        "MAX_OUTPUT_IMAGE_SIZE", 50 * 1024 * 1024
+    )
     if len(enhanced_bytes) > max_output_size:
         raise ImageProcessingError(
             f"Image output too large: {len(enhanced_bytes)} bytes (max: {max_output_size})"
         )
 
     previous_max_image_pixels = Image.MAX_IMAGE_PIXELS
-    Image.MAX_IMAGE_PIXELS = get_positive_int_setting('MAX_IMAGE_PIXELS', 20000 * 20000)
+    Image.MAX_IMAGE_PIXELS = get_positive_int_setting("MAX_IMAGE_PIXELS", 20000 * 20000)
 
     try:
         with warnings.catch_warnings():
@@ -125,13 +129,17 @@ def validate_and_clean_image_output(enhanced_bytes):
             with Image.open(io.BytesIO(enhanced_bytes)) as test_image:
                 output_format = test_image.format
                 if output_format not in ALLOWED_IMAGE_OUTPUT_FORMATS:
-                    raise ImageProcessingError(f"Unsupported image output format: {output_format or 'unknown'}")
+                    raise ImageProcessingError(
+                        f"Unsupported image output format: {output_format or 'unknown'}"
+                    )
                 test_image.verify()
 
             with Image.open(io.BytesIO(enhanced_bytes)) as image:
                 output_format = image.format
                 if output_format not in ALLOWED_IMAGE_OUTPUT_FORMATS:
-                    raise ImageProcessingError(f"Unsupported image output format: {output_format or 'unknown'}")
+                    raise ImageProcessingError(
+                        f"Unsupported image output format: {output_format or 'unknown'}"
+                    )
 
                 image.load()
                 clean_image = Image.new(image.mode, image.size)
@@ -151,13 +159,21 @@ def validate_and_clean_image_output(enhanced_bytes):
     except ImageProcessingError:
         raise
     except Image.DecompressionBombError as exc:
-        raise ImageProcessingError(f"Invalid image output (decompression bomb): {str(exc)}") from exc
+        raise ImageProcessingError(
+            f"Invalid image output (decompression bomb): {str(exc)}"
+        ) from exc
     except Image.DecompressionBombWarning as exc:
-        raise ImageProcessingError(f"Invalid image output (decompression bomb): {str(exc)}") from exc
+        raise ImageProcessingError(
+            f"Invalid image output (decompression bomb): {str(exc)}"
+        ) from exc
     except UnidentifiedImageError as exc:
-        raise ImageProcessingError(f"Invalid image output (not a valid image): {str(exc)}") from exc
+        raise ImageProcessingError(
+            f"Invalid image output (not a valid image): {str(exc)}"
+        ) from exc
     except OSError as exc:
-        raise ImageProcessingError(f"Invalid image output (corrupted image): {str(exc)}") from exc
+        raise ImageProcessingError(
+            f"Invalid image output (corrupted image): {str(exc)}"
+        ) from exc
     finally:
         Image.MAX_IMAGE_PIXELS = previous_max_image_pixels
 
@@ -173,13 +189,13 @@ def validate_and_clean_image_output(enhanced_bytes):
 def process_job(job_id: int):
     """
     Process a job: validate, process, save output, create metrics, clean up input.
-    
+
     Args:
         job_id: ID of the job to process
-        
+
     Returns:
         Success message
-        
+
     Failures are recorded on the job and returned without re-raising so Celery
     does not retry a terminal FAILED job.
     """
@@ -328,9 +344,7 @@ def process_job(job_id: int):
         # Atomically claim completion. If cancellation wins the race before this
         # update, do not create JobFile or JobMetric records.
         completed_at = timezone.now()
-        expires_at = completed_at + timedelta(
-            minutes=settings.JOB_EXPIRATION_MINUTES
-        )
+        expires_at = completed_at + timedelta(minutes=settings.JOB_EXPIRATION_MINUTES)
         with transaction.atomic():
             completed_count = Job.objects.filter(
                 id=job.id,

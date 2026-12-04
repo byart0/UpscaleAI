@@ -8,7 +8,6 @@ import onnxruntime as ort
 from django.conf import settings
 from PIL import Image, UnidentifiedImageError
 
-
 MODEL_SHA256 = "66c8905a7671901623a1f74333a259c39e4b6238069b1fc2c64036672d8421fc"
 
 
@@ -121,8 +120,7 @@ class ImageProcessor:
             raise ImageProcessingError(f"Invalid input image: {exc}") from exc
 
         input_tensor = np.ascontiguousarray(
-            np.asarray(image, dtype=np.float32).transpose(2, 0, 1)[None, ...]
-            / 255.0
+            np.asarray(image, dtype=np.float32).transpose(2, 0, 1)[None, ...] / 255.0
         )
         session = self._load_session()
 

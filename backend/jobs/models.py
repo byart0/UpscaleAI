@@ -119,6 +119,7 @@ class JobMetric(models.Model):
     Academic metadata and metrics for completed jobs.
     Images are deleted after expiration, but metrics remain for analysis.
     """
+
     job = models.OneToOneField(
         Job,
         on_delete=models.CASCADE,

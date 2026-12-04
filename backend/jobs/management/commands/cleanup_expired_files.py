@@ -26,8 +26,7 @@ def job_is_cleanable(job, now):
         timeout = getattr(settings, "CELERY_TASK_TIME_LIMIT", 30 * 60)
         cancelled_at = job.completed_at
         return bool(
-            cancelled_at
-            and cancelled_at <= now - timedelta(seconds=timeout + 60)
+            cancelled_at and cancelled_at <= now - timedelta(seconds=timeout + 60)
         )
     return False
 
@@ -45,12 +44,15 @@ class Command(BaseCommand):
             | Q(files__storage_path__isnull=False)
         )
         terminal_with_files = Q(status=Job.Status.EXPIRED) & has_file_references
-        terminal_with_files |= Q(
-            status__in=[Job.Status.FAILED, Job.Status.CANCELLED]
-        ) & has_file_references
-        candidate_ids = Job.objects.filter(
-            expired_queued | expired_completed | terminal_with_files
-        ).distinct().values_list("id", flat=True)
+        terminal_with_files |= (
+            Q(status__in=[Job.Status.FAILED, Job.Status.CANCELLED])
+            & has_file_references
+        )
+        candidate_ids = (
+            Job.objects.filter(expired_queued | expired_completed | terminal_with_files)
+            .distinct()
+            .values_list("id", flat=True)
+        )
 
         media_root = os.path.realpath(settings.MEDIA_ROOT)
         deleted_inputs = 0

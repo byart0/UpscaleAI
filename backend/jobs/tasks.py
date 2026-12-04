@@ -61,7 +61,9 @@ def process_job_task(job_id: int):
             try:
                 release_job_reservation(job_id)
             except AdmissionUnavailable:
-                logger.exception("Could not release reservation for terminal job %s", job_id)
+                logger.exception(
+                    "Could not release reservation for terminal job %s", job_id
+                )
         return f"Job {job_id} is not in a queued state (current: {job.status})."
 
     processing_lease = (
@@ -206,9 +208,7 @@ def collect_queue_metrics():
     )
     average_processing_ms = metrics["average_processing_time_ms"]
     metrics["average_processing_time_ms"] = (
-        round(average_processing_ms, 2)
-        if average_processing_ms is not None
-        else None
+        round(average_processing_ms, 2) if average_processing_ms is not None else None
     )
 
     snapshot = {

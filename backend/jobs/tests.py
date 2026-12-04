@@ -10,7 +10,6 @@ from unittest import mock
 from unittest.mock import patch
 
 import numpy as np
-
 from django.conf import settings
 from django.core.cache import cache
 from django.core.exceptions import ImproperlyConfigured, RequestDataTooBig
@@ -24,6 +23,20 @@ from PIL.PngImagePlugin import PngInfo
 from rest_framework import status
 from rest_framework.test import APIClient
 
+from config.celery import app as celery_app
+from config.settings.base import int_env
+
+from . import admission as job_admission
+from . import image_processor
+from .image_processor import ImageProcessingError, ImageProcessor
+from .models import AIModel, Job, JobFile, JobMetric
+from .services import process_job
+from .tasks import (
+    cleanup_old_job_metadata_task,
+    collect_queue_metrics,
+    process_job_task,
+)
+from .uploads import BoundedUploadHandler
 from .views import (
     JobCancelThrottle,
     JobDownloadThrottle,
@@ -31,19 +44,6 @@ from .views import (
     UploadThrottle,
     _upload_throttle_redis_client,
 )
-from . import image_processor
-from . import admission as job_admission
-from .image_processor import ImageProcessor, ImageProcessingError
-from .models import AIModel, Job, JobFile, JobMetric
-from .services import process_job
-from .uploads import BoundedUploadHandler
-from .tasks import (
-    cleanup_old_job_metadata_task,
-    collect_queue_metrics,
-    process_job_task,
-)
-from config.celery import app as celery_app
-from config.settings.base import int_env
 
 
 def image_bytes(format="PNG", size=(10, 10), color=(20, 120, 200)):
@@ -56,7 +56,9 @@ def image_bytes_with_metadata():
     buffer = io.BytesIO()
     metadata = PngInfo()
     metadata.add_text("private", "secret-metadata")
-    Image.new("RGB", (10, 10), (20, 120, 200)).save(buffer, format="PNG", pnginfo=metadata)
+    Image.new("RGB", (10, 10), (20, 120, 200)).save(
+        buffer, format="PNG", pnginfo=metadata
+    )
     return buffer.getvalue()
 
 
@@ -114,13 +116,13 @@ class FakeAdmissionRedis:
                 self.scores[args[0]] = float(args[2])
                 return 1
 
-            raise AssertionError(f"Unexpected Redis script for keys {key}, {queue_name}")
+            raise AssertionError(
+                f"Unexpected Redis script for keys {key}, {queue_name}"
+            )
 
     def _remove_expired(self, timestamp):
         expired = [
-            member
-            for member, score in self.scores.items()
-            if score <= timestamp
+            member for member, score in self.scores.items() if score <= timestamp
         ]
         for member in expired:
             self.scores.pop(member, None)
@@ -134,16 +136,14 @@ class FakeAdmissionRedis:
 
     def zrange(self, _key, start, end, withscores=False):
         entries = sorted(self.scores.items(), key=lambda entry: entry[1])
-        selected = entries[start:] if end == -1 else entries[start:end + 1]
+        selected = entries[start:] if end == -1 else entries[start : end + 1]
         return selected if withscores else [member for member, _score in selected]
 
     def zremrangebyscore(self, _key, minimum, maximum):
         lower = float("-inf") if minimum == "-inf" else float(minimum)
         upper = float("inf") if maximum == "+inf" else float(maximum)
         members = [
-            member
-            for member, score in self.scores.items()
-            if lower <= score <= upper
+            member for member, score in self.scores.items() if lower <= score <= upper
         ]
         return self.zrem(_key, *members)
 
@@ -317,7 +317,9 @@ class PulseImageProcessorTests(SimpleTestCase):
     def test_rejects_images_exceeding_configured_resolution_before_inference(self):
         processor = ImageProcessor(model_path=self.model_path, max_input_resolution=1)
 
-        with self.assertRaisesRegex(ImageProcessingError, "exceed the PULSE processing limit"):
+        with self.assertRaisesRegex(
+            ImageProcessingError, "exceed the PULSE processing limit"
+        ):
             processor.process_image(self.input_path)
 
     def test_missing_and_corrupted_model_files_fail_explicitly(self):
@@ -475,7 +477,9 @@ class CriticalSecurityFixTests(JobsTestCase):
         )
 
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
-        self.assertEqual(Job.objects.get(id=response.data["id"]).ai_model, self.ai_model)
+        self.assertEqual(
+            Job.objects.get(id=response.data["id"]).ai_model, self.ai_model
+        )
 
     def test_job_create_rejects_unknown_or_unavailable_model_slug(self):
         private_model = AIModel.objects.create(
@@ -532,9 +536,19 @@ class CriticalSecurityFixTests(JobsTestCase):
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
         self.assertEqual(
             set(response.data.keys()),
-            {"id", "status", "access_token", "expires_at", "status_url", "failure", "created_at"},
+            {
+                "id",
+                "status",
+                "access_token",
+                "expires_at",
+                "status_url",
+                "failure",
+                "created_at",
+            },
         )
-        self.assertEqual(response.data["status_url"], f"/api/jobs/{response.data['id']}/")
+        self.assertEqual(
+            response.data["status_url"], f"/api/jobs/{response.data['id']}/"
+        )
 
     @patch("jobs.views.process_job_task.apply_async")
     def test_job_detail_does_not_return_access_token(self, _dispatch):
@@ -614,7 +628,9 @@ class CriticalSecurityFixTests(JobsTestCase):
         )
 
     @patch("jobs.views.process_job_task.apply_async")
-    def test_failed_job_detail_returns_public_failure_not_internal_error(self, _dispatch):
+    def test_failed_job_detail_returns_public_failure_not_internal_error(
+        self, _dispatch
+    ):
         create_response = self.client.post(
             "/api/jobs/",
             {"ai_model_id": self.ai_model.id, "file": uploaded_image()},
@@ -639,7 +655,10 @@ class CriticalSecurityFixTests(JobsTestCase):
         )
         self.assertNotIn("No image enhancement model", str(response.data))
 
-    @patch("jobs.views.process_job_task.apply_async", side_effect=RuntimeError("Redis down"))
+    @patch(
+        "jobs.views.process_job_task.apply_async",
+        side_effect=RuntimeError("Redis down"),
+    )
     def test_upload_dispatch_failure_returns_created_failed_job(self, _dispatch):
         response = self.client.post(
             "/api/jobs/",
@@ -677,7 +696,7 @@ class CriticalSecurityFixTests(JobsTestCase):
         REST_FRAMEWORK={
             "DEFAULT_RENDERER_CLASSES": ["rest_framework.renderers.JSONRenderer"],
             "DEFAULT_THROTTLE_RATES": {"upload": "10/hour"},
-        }
+        },
     )
     @override_settings(GLOBAL_ACTIVE_JOB_LIMIT=20)
     @patch("jobs.views.process_job_task.apply_async")
@@ -696,7 +715,9 @@ class CriticalSecurityFixTests(JobsTestCase):
                 )
             )
 
-        self.assertEqual([response.status_code for response in responses[:10]], [201] * 10)
+        self.assertEqual(
+            [response.status_code for response in responses[:10]], [201] * 10
+        )
         self.assertEqual(responses[10].status_code, status.HTTP_429_TOO_MANY_REQUESTS)
 
     @patch("jobs.views.process_job_task.apply_async")
@@ -730,7 +751,11 @@ class CriticalSecurityFixTests(JobsTestCase):
         self.assertEqual(detail_response.status_code, status.HTTP_200_OK)
 
     def test_status_cancel_and_download_endpoints_are_rate_limited(self):
-        rates = {"job_status": "1/minute", "job_cancel": "1/minute", "job_download": "1/minute"}
+        rates = {
+            "job_status": "1/minute",
+            "job_cancel": "1/minute",
+            "job_download": "1/minute",
+        }
         with (
             mock.patch.object(JobStatusThrottle, "THROTTLE_RATES", rates),
             mock.patch.object(JobCancelThrottle, "THROTTLE_RATES", rates),
@@ -745,10 +770,14 @@ class CriticalSecurityFixTests(JobsTestCase):
                 status.HTTP_200_OK,
             )
             limited_status = self.client.get(status_url, HTTP_X_JOB_ACCESS_TOKEN=token)
-            self.assertEqual(limited_status.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
+            self.assertEqual(
+                limited_status.status_code, status.HTTP_429_TOO_MANY_REQUESTS
+            )
             self.assertIn("Retry-After", limited_status)
 
-            cancelled = Job.objects.create(ai_model=self.ai_model, queue_name="processing")
+            cancelled = Job.objects.create(
+                ai_model=self.ai_model, queue_name="processing"
+            )
             cancel_url = f"/api/jobs/{cancelled.id}/cancel/"
             self.assertEqual(
                 self.client.post(
@@ -761,7 +790,9 @@ class CriticalSecurityFixTests(JobsTestCase):
                 cancel_url,
                 HTTP_X_JOB_ACCESS_TOKEN=cancelled.access_token,
             )
-            self.assertEqual(limited_cancel.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
+            self.assertEqual(
+                limited_cancel.status_code, status.HTTP_429_TOO_MANY_REQUESTS
+            )
 
             completed = Job.objects.create(
                 ai_model=self.ai_model,
@@ -780,7 +811,9 @@ class CriticalSecurityFixTests(JobsTestCase):
                 download_url,
                 HTTP_X_JOB_ACCESS_TOKEN=completed.access_token,
             )
-            self.assertEqual(limited_download.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
+            self.assertEqual(
+                limited_download.status_code, status.HTTP_429_TOO_MANY_REQUESTS
+            )
 
 
 class GlobalAdmissionControlTests(JobsTestCase):
@@ -800,9 +833,15 @@ class GlobalAdmissionControlTests(JobsTestCase):
             mock.patch("jobs.admission._job_reservations", return_value=[]),
             ThreadPoolExecutor(max_workers=16) as executor,
         ):
-            reservations = list(executor.map(lambda _index: job_admission.reserve_upload_capacity(), range(32)))
+            reservations = list(
+                executor.map(
+                    lambda _index: job_admission.reserve_upload_capacity(), range(32)
+                )
+            )
 
-        self.assertEqual(sum(reservation is not None for reservation in reservations), 3)
+        self.assertEqual(
+            sum(reservation is not None for reservation in reservations), 3
+        )
         self.assertEqual(len(self.admission_redis.scores), 3)
 
     @override_settings(GLOBAL_ACTIVE_JOB_LIMIT=1)
@@ -837,7 +876,9 @@ class GlobalAdmissionControlTests(JobsTestCase):
 
         self.assertEqual(first.status_code, status.HTTP_201_CREATED)
         self.assertEqual(rejected.status_code, status.HTTP_503_SERVICE_UNAVAILABLE)
-        self.assertEqual(rejected["Retry-After"], str(settings.ADMISSION_RETRY_AFTER_SECONDS))
+        self.assertEqual(
+            rejected["Retry-After"], str(settings.ADMISSION_RETRY_AFTER_SECONDS)
+        )
         self.assertEqual(Job.objects.count(), 1)
         self.assertEqual(JobFile.objects.count(), 1)
 
@@ -882,7 +923,9 @@ class GlobalAdmissionControlTests(JobsTestCase):
                 format="multipart",
                 CONTENT_LENGTH="101",
             )
-        self.assertEqual(oversized.status_code, status.HTTP_413_REQUEST_ENTITY_TOO_LARGE)
+        self.assertEqual(
+            oversized.status_code, status.HTTP_413_REQUEST_ENTITY_TOO_LARGE
+        )
         self.assertEqual(Job.objects.count(), 0)
         self.assertEqual(self.admission_redis.scores, {})
 
@@ -993,6 +1036,7 @@ class NumericEnvironmentSettingTests(JobsTestCase):
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn("exceed the PULSE processing limit", str(response.data))
 
+
 @override_settings(MEDIA_ROOT=tempfile.mkdtemp(), MAX_OUTPUT_IMAGE_SIZE=1024 * 1024)
 class CriticalProcessingFixTests(JobsTestCase):
     def setUp(self):
@@ -1061,7 +1105,9 @@ class CriticalProcessingFixTests(JobsTestCase):
         self.assertIn("cancelled", result)
 
     @patch("jobs.services.get_image_processor")
-    def test_job_cancelled_during_image_processing_never_becomes_completed(self, get_image_processor):
+    def test_job_cancelled_during_image_processing_never_becomes_completed(
+        self, get_image_processor
+    ):
         job = self.create_job_with_input()
 
         class CancellingClient:
@@ -1091,7 +1137,9 @@ class CriticalProcessingFixTests(JobsTestCase):
         outputs_dir = os.path.join(settings.MEDIA_ROOT, "outputs")
         output_count_before = 0
         if os.path.exists(outputs_dir):
-            output_count_before = sum(len(files) for _root, _dirs, files in os.walk(outputs_dir))
+            output_count_before = sum(
+                len(files) for _root, _dirs, files in os.walk(outputs_dir)
+            )
 
         class CancellingClient:
             def process_image(self, _input_path):
@@ -1110,7 +1158,9 @@ class CriticalProcessingFixTests(JobsTestCase):
         self.assertFalse(JobMetric.objects.filter(job=job).exists())
         output_count_after = 0
         if os.path.exists(outputs_dir):
-            output_count_after = sum(len(files) for _root, _dirs, files in os.walk(outputs_dir))
+            output_count_after = sum(
+                len(files) for _root, _dirs, files in os.walk(outputs_dir)
+            )
         self.assertEqual(output_count_after, output_count_before)
         self.assertIn("cancelled", result)
 
@@ -1160,9 +1210,13 @@ class CriticalProcessingFixTests(JobsTestCase):
         self.assertFalse(JobMetric.objects.filter(job=job).exists())
 
     @patch("jobs.services.get_image_processor")
-    def test_unsupported_image_output_format_marks_job_failed(self, get_image_processor):
+    def test_unsupported_image_output_format_marks_job_failed(
+        self, get_image_processor
+    ):
         job = self.create_job_with_input()
-        get_image_processor.return_value.process_image.return_value = image_bytes(format="GIF")
+        get_image_processor.return_value.process_image.return_value = image_bytes(
+            format="GIF"
+        )
 
         result = process_job(job.id)
 
@@ -1175,7 +1229,9 @@ class CriticalProcessingFixTests(JobsTestCase):
 
     @override_settings(MAX_IMAGE_PIXELS=1)
     @patch("jobs.services.get_image_processor")
-    def test_image_output_decompression_bomb_marks_job_failed(self, get_image_processor):
+    def test_image_output_decompression_bomb_marks_job_failed(
+        self, get_image_processor
+    ):
         job = self.create_job_with_input()
         get_image_processor.return_value.process_image.return_value = image_bytes()
 
@@ -1191,7 +1247,9 @@ class CriticalProcessingFixTests(JobsTestCase):
     @patch("jobs.services.get_image_processor")
     def test_image_output_metadata_is_stripped_before_save(self, get_image_processor):
         job = self.create_job_with_input()
-        get_image_processor.return_value.process_image.return_value = image_bytes_with_metadata()
+        get_image_processor.return_value.process_image.return_value = (
+            image_bytes_with_metadata()
+        )
 
         result = process_job(job.id)
 
@@ -1211,7 +1269,9 @@ class CriticalProcessingFixTests(JobsTestCase):
 
     @override_settings(MAX_OUTPUT_IMAGE_SIZE="1")
     @patch("jobs.services.get_image_processor")
-    def test_string_max_output_image_size_is_cast_before_comparison(self, get_image_processor):
+    def test_string_max_output_image_size_is_cast_before_comparison(
+        self, get_image_processor
+    ):
         job = self.create_job_with_input()
         get_image_processor.return_value.process_image.return_value = image_bytes()
 
@@ -1364,7 +1424,9 @@ class JobLifecycleTests(JobsTestCase):
         self.assertEqual(job.status, Job.Status.PROCESSING)
 
     @patch("jobs.services.get_image_processor")
-    def test_duplicate_delivery_cannot_process_a_completed_job_twice(self, get_processor):
+    def test_duplicate_delivery_cannot_process_a_completed_job_twice(
+        self, get_processor
+    ):
         job, _input_path = self.create_job()
         get_processor.return_value.process_image.return_value = image_bytes()
 
@@ -1445,7 +1507,9 @@ class JobLifecycleTests(JobsTestCase):
             )
             return image_bytes()
 
-        get_processor.return_value.process_image.side_effect = finish_after_queue_deadline
+        get_processor.return_value.process_image.side_effect = (
+            finish_after_queue_deadline
+        )
 
         process_job(job.id)
 
@@ -1455,7 +1519,9 @@ class JobLifecycleTests(JobsTestCase):
         self.assertGreater(job.expires_at, job.completed_at)
 
     @patch("jobs.services.get_image_processor")
-    def test_successful_completion_starts_full_ten_minute_retention(self, get_processor):
+    def test_successful_completion_starts_full_ten_minute_retention(
+        self, get_processor
+    ):
         job, _input_path = self.create_job()
         get_processor.return_value.process_image.return_value = image_bytes()
 
@@ -1492,9 +1558,7 @@ class JobLifecycleTests(JobsTestCase):
         failed.finished_at = timezone.now()
         failed.save(update_fields=["finished_at"])
 
-        cancelled, cancelled_input = self.create_job(
-            status_value=Job.Status.CANCELLED
-        )
+        cancelled, cancelled_input = self.create_job(status_value=Job.Status.CANCELLED)
         cancelled_output = self.add_output_file(cancelled)
         cancelled.finished_at = timezone.now()
         cancelled.save(update_fields=["finished_at"])
@@ -1720,10 +1784,7 @@ class QueueMetricsTaskTests(JobsTestCase):
         )
         self.assertNotIn(
             "default",
-            {
-                route["queue"]
-                for route in celery_app.conf.task_routes.values()
-            },
+            {route["queue"] for route in celery_app.conf.task_routes.values()},
         )
         for entry in celery_app.conf.beat_schedule.values():
             self.assertEqual(
@@ -1768,10 +1829,13 @@ class QueueMetricsTaskTests(JobsTestCase):
             snapshot = collect_queue_metrics.run()
 
         self.assertEqual(snapshot["unexpected_default_queue_depth"], 0)
-        self.assertEqual(snapshot["current"], {
-            "queued_jobs": 1,
-            "processing_jobs": 1,
-        })
+        self.assertEqual(
+            snapshot["current"],
+            {
+                "queued_jobs": 1,
+                "processing_jobs": 1,
+            },
+        )
         recent = snapshot["last_60_minutes"]
         self.assertEqual(recent["average_queue_wait_seconds"], 45.0)
         self.assertEqual(recent["maximum_queue_wait_seconds"], 60.0)
@@ -1786,19 +1850,25 @@ class QueueMetricsTaskTests(JobsTestCase):
             snapshot = collect_queue_metrics.run()
 
         self.assertEqual(snapshot["unexpected_default_queue_depth"], 0)
-        self.assertEqual(snapshot["current"], {
-            "queued_jobs": 0,
-            "processing_jobs": 0,
-        })
-        self.assertEqual(snapshot["last_60_minutes"], {
-            "average_processing_time_ms": None,
-            "completed_jobs": 0,
-            "failed_jobs": 0,
-            "cancelled_jobs": 0,
-            "expired_jobs": 0,
-            "average_queue_wait_seconds": None,
-            "maximum_queue_wait_seconds": None,
-        })
+        self.assertEqual(
+            snapshot["current"],
+            {
+                "queued_jobs": 0,
+                "processing_jobs": 0,
+            },
+        )
+        self.assertEqual(
+            snapshot["last_60_minutes"],
+            {
+                "average_processing_time_ms": None,
+                "completed_jobs": 0,
+                "failed_jobs": 0,
+                "cancelled_jobs": 0,
+                "expired_jobs": 0,
+                "average_queue_wait_seconds": None,
+                "maximum_queue_wait_seconds": None,
+            },
+        )
 
     def test_historical_window_includes_boundary_and_excludes_older_jobs(self):
         now = timezone.now()

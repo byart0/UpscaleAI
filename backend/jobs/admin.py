@@ -1,7 +1,7 @@
 from django.contrib import admin
-from django.urls import reverse
 from django.utils.html import format_html
 from django.utils.timesince import timesince
+
 from .models import AIModel, Job, JobFile, JobMetric
 
 
@@ -23,17 +23,38 @@ class AIModelAdmin(admin.ModelAdmin):
         count = obj.jobs.count()
         return format_html(
             '<span style="background-color: #417690; color: white; padding: 3px 9px; border-radius: 3px;">{}</span>',
-            count
+            count,
         )
+
     job_count.short_description = "Jobs"
 
 
 class JobFileInline(admin.TabularInline):
     model = JobFile
     extra = 0
-    readonly_fields = ("file_type", "storage_path", "stored_name", "original_name", "mime_type", "size_bytes", "sha256_hash", "created_at", "deleted_at")
+    readonly_fields = (
+        "file_type",
+        "storage_path",
+        "stored_name",
+        "original_name",
+        "mime_type",
+        "size_bytes",
+        "sha256_hash",
+        "created_at",
+        "deleted_at",
+    )
     can_delete = False
-    fields = ("file_type", "storage_path", "mime_type", "size_bytes", "sha256_hash", "is_temporary", "is_deleted", "deleted_at", "expires_at")
+    fields = (
+        "file_type",
+        "storage_path",
+        "mime_type",
+        "size_bytes",
+        "sha256_hash",
+        "is_temporary",
+        "is_deleted",
+        "deleted_at",
+        "expires_at",
+    )
 
 
 @admin.register(Job)
@@ -93,6 +114,7 @@ class JobAdmin(admin.ModelAdmin):
 
     def ai_model_name(self, obj):
         return obj.ai_model.name
+
     ai_model_name.short_description = "AI Model"
 
     def status_colored(self, obj):
@@ -110,6 +132,7 @@ class JobAdmin(admin.ModelAdmin):
             color,
             obj.get_status_display(),
         )
+
     status_colored.short_description = "Status"
 
     def processing_time(self, obj):
@@ -117,6 +140,7 @@ class JobAdmin(admin.ModelAdmin):
             seconds = obj.processing_time_ms / 1000
             return f"{seconds:.2f}s"
         return "-"
+
     processing_time.short_description = "Processing Time"
 
     def created_when(self, obj):
@@ -125,6 +149,7 @@ class JobAdmin(admin.ModelAdmin):
             obj.created_at.isoformat(),
             timesince(obj.created_at),
         )
+
     created_when.short_description = "Created"
 
     def display_processing_time(self, obj):
@@ -134,6 +159,7 @@ class JobAdmin(admin.ModelAdmin):
         elif obj.status == Job.Status.PROCESSING:
             return "Currently processing..."
         return "-"
+
     display_processing_time.short_description = "Processing Time"
 
     def has_add_permission(self, request):
@@ -145,7 +171,16 @@ class JobAdmin(admin.ModelAdmin):
 
 @admin.register(JobFile)
 class JobFileAdmin(admin.ModelAdmin):
-    list_display = ("id", "file_type", "job_id", "mime_type", "size_display", "is_temporary", "is_deleted", "created_at")
+    list_display = (
+        "id",
+        "file_type",
+        "job_id",
+        "mime_type",
+        "size_display",
+        "is_temporary",
+        "is_deleted",
+        "created_at",
+    )
     list_filter = ("file_type", "mime_type", "is_temporary", "is_deleted", "created_at")
     search_fields = ("job__id", "storage_path", "original_name", "stored_name")
     readonly_fields = (
@@ -168,7 +203,10 @@ class JobFileAdmin(admin.ModelAdmin):
             "Storage",
             {"fields": ("storage_path", "mime_type", "size_bytes", "sha256_hash")},
         ),
-        ("Status", {"fields": ("is_temporary", "is_deleted", "deleted_at", "expires_at")}),
+        (
+            "Status",
+            {"fields": ("is_temporary", "is_deleted", "deleted_at", "expires_at")},
+        ),
         ("Timestamps", {"fields": ("created_at", "updated_at")}),
     )
 
@@ -177,6 +215,7 @@ class JobFileAdmin(admin.ModelAdmin):
             mb = obj.size_bytes / (1024 * 1024)
             return f"{mb:.2f} MB"
         return "-"
+
     size_display.short_description = "Size"
 
     def has_add_permission(self, request):
@@ -255,18 +294,21 @@ class JobMetricAdmin(admin.ModelAdmin):
             seconds = obj.processing_time_ms / 1000
             return f"{seconds:.2f}s"
         return "-"
+
     processing_time.short_description = "Processing Time"
 
     def input_resolution(self, obj):
         if obj.input_width and obj.input_height:
             return f"{obj.input_width}x{obj.input_height}"
         return "-"
+
     input_resolution.short_description = "Input Resolution"
 
     def output_resolution(self, obj):
         if obj.output_width and obj.output_height:
             return f"{obj.output_width}x{obj.output_height}"
         return "-"
+
     output_resolution.short_description = "Output Resolution"
 
     def input_size(self, obj):
@@ -274,6 +316,7 @@ class JobMetricAdmin(admin.ModelAdmin):
             mb = obj.input_file_size / (1024 * 1024)
             return f"{mb:.2f} MB"
         return "-"
+
     input_size.short_description = "Input Size"
 
     def output_size(self, obj):
@@ -281,6 +324,7 @@ class JobMetricAdmin(admin.ModelAdmin):
             mb = obj.output_file_size / (1024 * 1024)
             return f"{mb:.2f} MB"
         return "-"
+
     output_size.short_description = "Output Size"
 
     def has_add_permission(self, request):
@@ -288,4 +332,3 @@ class JobMetricAdmin(admin.ModelAdmin):
 
     def has_delete_permission(self, request, obj=None):
         return False
-

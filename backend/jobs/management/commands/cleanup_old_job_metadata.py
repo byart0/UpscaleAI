@@ -21,21 +21,28 @@ class Command(BaseCommand):
 
         now = timezone.now()
         cutoff = now - timedelta(days=settings.JOB_METADATA_RETENTION_DAYS)
-        candidates = Job.objects.filter(
-            status__in=[
-                Job.Status.COMPLETED,
-                Job.Status.FAILED,
-                Job.Status.CANCELLED,
-                Job.Status.EXPIRED,
-            ],
-            finished_at__lt=cutoff,
-            expires_at__lte=now,
-        ).filter(
-            Q(input_filename__isnull=True) | Q(input_filename=""),
-            Q(output_filename__isnull=True) | Q(output_filename=""),
-        ).exclude(
-            files__storage_path__isnull=False,
-        ).order_by("finished_at").values_list("id", flat=True).distinct()[:batch_size]
+        candidates = (
+            Job.objects.filter(
+                status__in=[
+                    Job.Status.COMPLETED,
+                    Job.Status.FAILED,
+                    Job.Status.CANCELLED,
+                    Job.Status.EXPIRED,
+                ],
+                finished_at__lt=cutoff,
+                expires_at__lte=now,
+            )
+            .filter(
+                Q(input_filename__isnull=True) | Q(input_filename=""),
+                Q(output_filename__isnull=True) | Q(output_filename=""),
+            )
+            .exclude(
+                files__storage_path__isnull=False,
+            )
+            .order_by("finished_at")
+            .values_list("id", flat=True)
+            .distinct()[:batch_size]
+        )
         job_ids = list(candidates)
 
         if job_ids:

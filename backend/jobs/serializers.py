@@ -1,5 +1,4 @@
 import hashlib
-import io
 import logging
 import os
 import uuid
@@ -14,9 +13,9 @@ from .admission import (
     bind_upload_reservation,
     release_job_reservation,
 )
-from .models import AIModel, Job, JobFile, JobMetric
+from .models import AIModel, Job, JobFile
 from .public_errors import public_failure_for_job
-from .validators import validate_uploaded_image, strip_exif, calculate_sha256
+from .validators import strip_exif, validate_uploaded_image
 
 logger = logging.getLogger(__name__)
 
@@ -67,7 +66,7 @@ class JobCreateSerializer(serializers.Serializer):
             if any(message.startswith("Invalid image file:") for message in messages):
                 messages = ["Invalid image file."]
             raise serializers.ValidationError(messages)
-        
+
         return file
 
     def create(self, validated_data):
@@ -142,7 +141,9 @@ class JobCreateSerializer(serializers.Serializer):
                 try:
                     os.remove(absolute_path)
                 except OSError:
-                    logger.exception("Could not remove failed upload file %s", safe_name)
+                    logger.exception(
+                        "Could not remove failed upload file %s", safe_name
+                    )
             raise
 
         return job
@@ -150,9 +151,10 @@ class JobCreateSerializer(serializers.Serializer):
 
 class JobCreateResponseSerializer(serializers.ModelSerializer):
     """Serializer for POST response - includes access token for job creation only."""
+
     status_url = serializers.SerializerMethodField()
     failure = serializers.SerializerMethodField()
-    
+
     class Meta:
         model = Job
         fields = [
@@ -164,7 +166,7 @@ class JobCreateResponseSerializer(serializers.ModelSerializer):
             "failure",
             "created_at",
         ]
-    
+
     def get_status_url(self, obj):
         return f"/api/jobs/{obj.id}/"
 
@@ -174,6 +176,7 @@ class JobCreateResponseSerializer(serializers.ModelSerializer):
 
 class JobSerializer(serializers.ModelSerializer):
     """Serializer for GET responses - NO access token."""
+
     ai_model_name = serializers.CharField(source="ai_model.name", read_only=True)
     display_output_name = serializers.SerializerMethodField()
     download_url = serializers.SerializerMethodField()
@@ -216,7 +219,7 @@ class JobSerializer(serializers.ModelSerializer):
             ext = ".png"
 
         return f"{name}_enhanced{ext}"
-    
+
     def get_download_url(self, obj):
         # The access token is sent in X-Job-Access-Token, not in this URL.
         if obj.status == Job.Status.COMPLETED:
