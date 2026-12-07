@@ -112,3 +112,33 @@ jobs:
 
       - name: Run Django tests on PostgreSQL
         run: python manage.py test jobs --settings=config.settings.test --verbosity 1
+  docker:
+    name: Backend Docker Image Verification
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build backend Docker image
+        run: docker build --tag upscaleai-backend:ci ./backend
+
+      - name: Verify non-root runtime user
+        run: |
+          docker run --rm --entrypoint sh upscaleai-backend:ci -c '
+            set -e
+            test "$(id -u)" = "10001"
+            test "$(id -g)" = "10001"
+            echo "Non-root user verified."
+          '
+
+      - name: Verify sensitive files are excluded
+        run: |
+          docker run --rm --entrypoint sh upscaleai-backend:ci -c '
+            set -e
+            env_files=$(find /app \( -name ".env" -o -name ".env.*" \))
+            media_files=$(find /app/media -type f)
+            test -z "$env_files"
+            test -z "$media_files"
+            echo "Environment and media file checks passed."
+            '
