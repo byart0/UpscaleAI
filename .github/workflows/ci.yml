@@ -142,3 +142,177 @@ jobs:
             test -z "$media_files"
             echo "Environment and media file checks passed."
             '
+      - name: Prepare CI runtime environment
+        run: |
+          SECRET_KEY=$(openssl rand -hex 32)
+          DB_PASSWORD=$(openssl rand -hex 16)
+          REDIS_PASSWORD=$(openssl rand -hex 16)
+
+          echo "::add-mask::$SECRET_KEY"
+          echo "::add-mask::$DB_PASSWORD"
+          echo "::add-mask::$REDIS_PASSWORD"
+
+          {
+            echo "SECRET_KEY=$SECRET_KEY"
+            echo "DB_PASSWORD=$DB_PASSWORD"
+            echo "REDIS_PASSWORD=$REDIS_PASSWORD"
+            echo "DJANGO_SETTINGS_MODULE=config.settings.production"
+            echo "DEBUG=False"
+            echo "ALLOWED_HOSTS=127.0.0.1,localhost"
+            echo "DB_NAME=upscaleai_ci"
+            echo "DB_USER=ci_user"
+            echo "DB_HOST=upscaleai-ci-postgres"
+            echo "DB_PORT=5432"
+            echo "REDIS_URL=redis://:$REDIS_PASSWORD@upscaleai-ci-redis:6379/0"
+            echo "REDIS_CACHE_URL=redis://:$REDIS_PASSWORD@upscaleai-ci-redis:6379/2"
+          } >> "$GITHUB_ENV"
+
+          docker network create upscaleai-ci-network
+      - name: Start PostgreSQL container
+        run: |
+          docker run -d \
+            --name upscaleai-ci-postgres \
+            --network upscaleai-ci-network \
+            -e POSTGRES_DB="$DB_NAME" \
+            -e POSTGRES_USER="$DB_USER" \
+            -e POSTGRES_PASSWORD="$DB_PASSWORD" \
+            postgres:16
+
+      - name: Start Redis container
+        run: |
+          docker run -d \
+            --name upscaleai-ci-redis \
+            --network upscaleai-ci-network \
+            redis:7-alpine \
+            redis-server --requirepass "$REDIS_PASSWORD"
+      - name: Wait for PostgreSQL readiness
+        run: |
+          for attempt in $(seq 1 30); do
+            if docker exec upscaleai-ci-postgres \
+              pg_isready -h 127.0.0.1 -U "$DB_USER" -d "$DB_NAME"; then
+              echo "PostgreSQL is ready."
+              exit 0
+            fi
+
+            echo "Waiting for PostgreSQL ($attempt/30)..."
+            sleep 2
+          done
+
+          echo "PostgreSQL readiness check failed."
+          exit 1
+
+      - name: Wait for Redis readiness
+        run: |
+          for attempt in $(seq 1 30); do
+            if [ "$(docker exec -e REDISCLI_AUTH="$REDIS_PASSWORD" \
+              upscaleai-ci-redis redis-cli ping)" = "PONG" ]; then
+              echo "Redis is ready."
+              exit 0
+            fi
+
+            echo "Waiting for Redis ($attempt/30)..."
+            sleep 2
+          done
+
+          echo "Redis readiness check failed."
+          exit 1
+      - name: Apply database migrations
+        run: |
+          docker run --rm \
+            --network upscaleai-ci-network \
+            -e DJANGO_SETTINGS_MODULE \
+            -e SECRET_KEY \
+            -e DEBUG \
+            -e ALLOWED_HOSTS \
+            -e DB_NAME \
+            -e DB_USER \
+            -e DB_PASSWORD \
+            -e DB_HOST \
+            -e DB_PORT \
+            -e REDIS_URL \
+            -e REDIS_CACHE_URL \
+            upscaleai-backend:ci \
+            python manage.py migrate --noinput
+      - name: Start backend container
+        run: |
+          docker run -d \
+            --name upscaleai-ci-backend \
+            --network upscaleai-ci-network \
+            -p 127.0.0.1:8000:8000 \
+            -e DJANGO_SETTINGS_MODULE \
+            -e SECRET_KEY \
+            -e DEBUG \
+            -e ALLOWED_HOSTS \
+            -e DB_NAME \
+            -e DB_USER \
+            -e DB_PASSWORD \
+            -e DB_HOST \
+            -e DB_PORT \
+            -e REDIS_URL \
+            -e REDIS_CACHE_URL \
+            upscaleai-backend:ci
+      - name: Verify backend HTTP health
+        run: |
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent --show-error --max-time 5 \
+              http://127.0.0.1:8000/api/health/ \
+              -o /tmp/upscaleai-health.json; then
+
+              python3 -c 'import json; assert json.load(open("/tmp/upscaleai-health.json"))["status"] == "ok"'
+              echo "Backend HTTP health check passed."
+              exit 0
+            fi
+
+            echo "Waiting for backend ($attempt/30)..."
+            sleep 2
+          done
+
+          echo "Backend HTTP health check failed."
+          exit 1
+      - name: Verify Django database and Redis connections
+        run: |
+          docker exec upscaleai-ci-backend python manage.py shell -c '
+          from django.db import connection
+          from django.core.cache import cache
+
+          assert connection.vendor == "postgresql"
+
+          with connection.cursor() as cursor:
+              cursor.execute("SELECT 1")
+              assert cursor.fetchone() == (1,)
+
+          print("PostgreSQL connection verified.")
+
+          cache.set("ci-smoke-test", "ok", timeout=30)
+          assert cache.get("ci-smoke-test") == "ok"
+          cache.delete("ci-smoke-test")
+
+          print("Redis cache connection verified.")
+          '
+      - name: Collect container logs on failure
+        if: failure()
+        run: |
+          echo "=== Container status ==="
+          docker ps -a
+
+          echo "=== Backend logs ==="
+          docker logs --tail 100 upscaleai-ci-backend || true
+
+          echo "=== PostgreSQL logs ==="
+          docker logs --tail 100 upscaleai-ci-postgres || true
+
+          echo "=== Redis logs ==="
+          docker logs --tail 100 upscaleai-ci-redis || true
+      - name: Clean up CI runtime resources
+        if: always()
+        run: |
+          docker rm -f -v \
+            upscaleai-ci-backend \
+            upscaleai-ci-postgres \
+            upscaleai-ci-redis || true
+
+          docker network rm upscaleai-ci-network || true
+
+          rm -f /tmp/upscaleai-health.json
+
+          echo "CI runtime cleanup completed."
