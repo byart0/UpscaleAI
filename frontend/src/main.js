@@ -7,6 +7,7 @@ import {
 } from './validation.js';
 import { createFileSelectionHandler } from './file-selection.js';
 import { createJobPoller } from './job-poller.js';
+import { clearProcessingUploadMessage } from './job-message.js';
 import { setupPointerGlow } from './pointer-glow.js';
 
 const POLL_INTERVAL_MS = 2500;
@@ -309,6 +310,8 @@ function renderPollingError(error) {
 }
 
 async function renderJob(job) {
+  clearProcessingUploadMessage(job.status, elements.validationMessage);
+
   if (job.status === 'completed') {
     await renderCompleted(job);
   } else if (['queued', 'processing'].includes(job.status)) {

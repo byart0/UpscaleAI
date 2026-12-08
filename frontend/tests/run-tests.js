@@ -19,6 +19,7 @@ import {
 } from '../src/validation.js';
 import { createFileSelectionHandler } from '../src/file-selection.js';
 import { createJobPoller } from '../src/job-poller.js';
+import { clearProcessingUploadMessage } from '../src/job-message.js';
 import { setupPointerGlow } from '../src/pointer-glow.js';
 
 const tests = [];
@@ -136,6 +137,30 @@ test('frontend upload constraints match the backend defaults', () => {
   assert.equal(MAX_DIMENSION_PX, 512);
   assert.deepEqual(ALLOWED_EXTENSIONS, ['jpg', 'jpeg', 'png']);
   assert.deepEqual(ALLOWED_MIME_TYPES, ['image/jpeg', 'image/png']);
+});
+
+test('processing upload message clears only when the job completes', () => {
+  const messageElement = {
+    textContent: 'Upload complete. Your image is being processed.',
+    dataset: { type: 'success' },
+  };
+
+  clearProcessingUploadMessage('queued', messageElement);
+  clearProcessingUploadMessage('processing', messageElement);
+  assert.equal(messageElement.textContent, 'Upload complete. Your image is being processed.');
+  assert.equal(messageElement.dataset.type, 'success');
+
+  clearProcessingUploadMessage('completed', messageElement);
+  assert.equal(messageElement.textContent, '');
+  assert.equal(messageElement.dataset.type, 'neutral');
+
+  for (const status of ['failed', 'cancelled', 'expired']) {
+    messageElement.textContent = 'Existing terminal-state notice';
+    messageElement.dataset.type = 'error';
+    clearProcessingUploadMessage(status, messageElement);
+    assert.equal(messageElement.textContent, 'Existing terminal-state notice');
+    assert.equal(messageElement.dataset.type, 'error');
+  }
 });
 
 test('runtime upload limit overrides are read from frontend configuration', async () => {
