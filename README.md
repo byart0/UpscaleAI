@@ -195,6 +195,8 @@ GitHub Actions runs the workflow in [`.github/workflows/ci.yml`](.github/workflo
 
 A separate Docker verification job builds the backend image, checks the runtime UID/GID, and verifies that environment and media files are excluded. It starts disposable PostgreSQL and Redis services, waits for readiness, applies migrations, starts the backend, checks HTTP health, and runs database and Redis smoke tests. An `always()` cleanup step removes those CI containers, its temporary network, and health-check output.
 
+The latest successful run was [GitHub Actions run #10](https://github.com/byart0/UpscaleAI/actions/runs/48011086658), completed on 2026-12-08 at 07:30:42 UTC for commit [`06c98f8b1f6fc50f2c2241ac9b57fca87b34c12b`](https://github.com/byart0/UpscaleAI/commit/06c98f8b1f6fc50f2c2241ac9b57fca87b34c12b). It passed with **72 backend tests and 28 frontend tests (100 total)**. The Docker verification job also passed its image build, non-root and sensitive-file checks, PostgreSQL/Redis readiness, migrations, backend HTTP health check, database/cache smoke tests, and CI resource cleanup. CI does not perform real ONNX inference.
+
 Run frontend checks locally:
 
 ```powershell
@@ -210,12 +212,23 @@ For backend tests and Ruff commands, see [`backend/README.md`](backend/README.md
 
 ## Known Limitations
 
-- Inference is CPU-based; GPU acceleration is not implemented.
-- Concurrent load testing could not be completed because of local resource constraints and intermittent Docker healthcheck timeouts. Maximum concurrent-user capacity has not been benchmarked.
-- Local Docker Desktop healthcheck timeouts were observed intermittently. Their exact root cause was not conclusively identified. The Docker timeout was adjusted from 5 to 10 seconds; intermittent timeouts were still observed, so long-term healthcheck stability is not verified.
+### Local Testing Environment Constraints
+
+The application currently uses CPU-only ONNX inference through `CPUExecutionProvider`; GPU acceleration is not implemented. Single-image PNG and JPG inference tests succeeded. Comprehensive concurrency and load testing was deferred because of limited local hardware resources and intermittent Docker Desktop healthcheck timeouts, despite the approved timeout increase from 5 to 10 seconds. The timeouts' exact cause and long-term healthcheck stability remain unverified.
+
+Configured worker concurrency and admission limits are not benchmarked concurrent-user capacity. No maximum concurrent-user capacity has been established.
+
 - A black output image and an invalid-PNG error were reported during manual testing, but neither issue's root cause was established. Subsequent manual synthetic PNG and JPG processing tests succeeded; the CI suite does not perform real ONNX inference.
 - The application has not been publicly deployed. Any public deployment would require HTTPS/TLS and appropriately secured production infrastructure.
 
 ## License and Attribution
 
-The backend documentation identifies the UpscaleAI application as proprietary, all rights reserved; there is no root-level project `LICENSE` file. Do not infer an open-source license for the application from the model license. The separate PULSE model and upstream code/weights are MIT-licensed; see [`backend/models/pulse/LICENSE`](backend/models/pulse/LICENSE) and [`backend/models/pulse/ATTRIBUTION.md`](backend/models/pulse/ATTRIBUTION.md).
+### UpscaleAI Project
+
+**Proprietary — All Rights Reserved.** Copyright (c) 2026 Başak Yaralı.
+
+The project is publicly available for portfolio and professional review purposes only. Unauthorized use, modification, redistribution, or commercial use of the proprietary project code is prohibited, subject to applicable law and GitHub's Terms of Service. Public availability does not grant general usage rights or an open-source license. See the root [`LICENSE`](LICENSE) for the full notice.
+
+### Third-Party Components
+
+The PULSE Fast 2× model and its upstream code/weights are separately licensed under MIT; the project notice does not restrict rights granted by that license. Model attribution and the model license copy are available in [`backend/models/pulse/ATTRIBUTION.md`](backend/models/pulse/ATTRIBUTION.md) and [`backend/models/pulse/LICENSE`](backend/models/pulse/LICENSE). Other third-party dependencies and components remain subject to their respective licenses; this project's copyright notice does not claim ownership of them.
