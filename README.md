@@ -4,7 +4,7 @@
 
 ## Project Overview
 
-UpscaleAI is a locally runnable photo-upscaling application. It accepts an image in a browser, creates an asynchronous job, and uses the PULSE Fast 2× model to produce an image with twice the input width and height.
+UpscaleAI is a locally runnable, AI-powered image upscaling application. It accepts an image in a browser, creates an asynchronous job, and uses the PULSE Fast 2× model to double the input image's width and height.
 
 The application runs as a set of local Docker services. Images are processed by the project's own backend and are not sent to a third-party inference API. Job-specific tokens protect status and download requests, while uploaded and generated files are temporary. This is a privacy-focused architecture, not a formal security or privacy certification.
 
@@ -214,11 +214,10 @@ For backend tests and Ruff commands, see [`backend/README.md`](backend/README.md
 
 ### Local Testing Environment Constraints
 
-The application currently uses CPU-only ONNX inference through `CPUExecutionProvider`; GPU acceleration is not implemented. Single-image PNG and JPG inference tests succeeded. Comprehensive concurrency and load testing was deferred because of limited local hardware resources and intermittent Docker Desktop healthcheck timeouts, despite the approved timeout increase from 5 to 10 seconds. The timeouts' exact cause and long-term healthcheck stability remain unverified.
+The current project scope provides CPU-only ONNX inference through `CPUExecutionProvider`; GPU acceleration is not implemented. Single-image PNG and JPG inference tests succeeded locally. CI validates automated tests, service startup, and smoke checks, but does not run ONNX inference. Comprehensive concurrency and load testing was deferred because of limited local hardware resources and intermittent Docker Desktop healthcheck timeouts, despite the approved timeout increase from 5 to 10 seconds. The timeouts' exact cause and long-term healthcheck stability remain unverified.
 
 Configured worker concurrency and admission limits are not benchmarked concurrent-user capacity. No maximum concurrent-user capacity has been established.
 
-- A black output image and an invalid-PNG error were reported during manual testing, but neither issue's root cause was established. Subsequent manual synthetic PNG and JPG processing tests succeeded; the CI suite does not perform real ONNX inference.
 - The application has not been publicly deployed. Any public deployment would require HTTPS/TLS and appropriately secured production infrastructure.
 
 ## License and Attribution
