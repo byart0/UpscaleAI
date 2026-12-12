@@ -37,25 +37,44 @@ The versions above come from the dependency manifests and CI/runtime configurati
 
 ```mermaid
 flowchart LR
-    Browser[Browser] -->|loads UI| Frontend[Vite frontend]
-    Browser -->|HTTP API requests| Gunicorn[Gunicorn]
-    Gunicorn --> API[Django REST API]
-    API -->|job records and metrics| PostgreSQL[(PostgreSQL)]
-    API -->|broker, cache, limits| Redis[(Redis)]
-    API -->|upload and protected result| Storage[(Temporary image storage)]
-    API -->|enqueue processing task| Redis
-    Redis -->|processing queue| Processing[Celery processing worker]
-    Redis -->|cleanup queue| Cleanup[Celery cleanup worker]
-    Beat[Celery Beat] -->|scheduled tasks| Redis
-    Processing -->|inference| ONNX[ONNX Runtime CPU]
-    ONNX --> PULSE[PULSE Fast 2x ONNX model]
-    Processing -->|job state and metrics| PostgreSQL
-    Processing -->|read input and write output| Storage
-    Cleanup -->|job/file metadata| PostgreSQL
-    Cleanup -->|remove expired files| Storage
+    Browser["Browser"]
+    Vite["Vite frontend<br/>Vanilla JavaScript"]
+
+    subgraph Compose["Docker Compose — 6 services"]
+        Backend["Backend service<br/>Gunicorn: 2 workers × 2 threads<br/>Django REST API"]
+        subgraph AppNetwork["app-network — internal"]
+            PostgreSQL[("PostgreSQL 16<br/>Persistent job metadata")]
+            Redis[("Redis 7<br/>Broker · task results · cache")]
+            Processing["Celery processing worker<br/>Concurrency: 3"]
+            Cleanup["Celery cleanup worker<br/>Concurrency: 1"]
+            Beat["Celery Beat<br/>Periodic scheduler"]
+        end
+        Media[("Shared media storage<br/>./media bind mount")]
+        subgraph Inference["Inference components inside processing worker"]
+            ONNX["ONNX Runtime<br/>CPUExecutionProvider"]
+            PULSE["PULSE Fast 2× ONNX model"]
+        end
+    end
+
+    Browser -->|loads UI| Vite
+    Vite -->|HTTP via host-published 127.0.0.1:8000| Backend
+    Backend -->|job metadata| PostgreSQL
+    Backend -->|enqueue image task; cache and admission control| Redis
+    Backend -->|save uploaded image| Media
+    Redis -->|processing queue| Processing
+    Beat -->|enqueue periodic maintenance tasks| Redis
+    Redis -->|cleanup queue| Cleanup
+    Processing -->|load and run model| ONNX
+    ONNX -->|executes| PULSE
+    Processing -->|update job state| PostgreSQL
+    Processing -->|read input; write result| Media
+    Cleanup -->|read and update metadata| PostgreSQL
+    Cleanup -->|delete expired files| Media
 ```
 
-In the local Compose setup, the API is bound to `127.0.0.1:8000`. PostgreSQL and Redis are available to application services on an internal network and are not published to host ports. The API also joins the network used for browser API access. The frontend is served separately by Vite during local development.
+The frontend runs outside Docker Compose. The backend is published only on host loopback at `127.0.0.1:8000` and joins both Docker networks: the internal `app-network` and the bridge `api-network`. PostgreSQL, Redis, both Celery workers, and Celery Beat join only `app-network`; PostgreSQL and Redis have no host-published ports. The backend, processing worker, and cleanup worker share the `./media` bind mount. ONNX Runtime and the PULSE model are application components in the processing worker, not separate Compose services.
+
+The Compose stack has **6 services**, **2 dedicated task queues** (`processing` and `cleanup`), and **2 Celery worker instances**. Their configured concurrency is **3 processing slots** and **1 cleanup slot**—**4 execution slots total**, of which 3 are for image processing. Celery also defines a default queue for unrouted tasks. These configuration values are not benchmarked performance or concurrent-user capacity.
 
 ## Image Processing Workflow
 
